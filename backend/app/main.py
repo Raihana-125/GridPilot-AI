@@ -1,0 +1,46 @@
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from sqlalchemy import text
+
+from app.database.connection import Base, engine
+
+# Import model so SQLAlchemy can register it
+from app.models.project import Project
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+
+    # Create database tables
+    Base.metadata.create_all(bind=engine)
+
+    yield
+
+
+app = FastAPI(
+    title="GridPilot AI Backend",
+    description="EV Charging Optimization Platform",
+    version="1.0.0",
+    lifespan=lifespan
+)
+
+
+@app.get("/")
+def home():
+    return {
+        "message": "GridPilot AI Backend is running!"
+    }
+
+
+@app.get("/db-check")
+def database_check():
+
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+
+    return {
+        "database": "connected",
+        "database_name": "gridpilot_db"
+    }
