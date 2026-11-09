@@ -32,5 +32,5 @@ class DemandForecaster:
         "forecast_horizon": self.forecast_horizon,
         "forecasted_demand_kW": forecasted_values,
     }
-    print("✅ Demand Forecasting completed successfully.")
+    print(" Demand Forecasting completed successfully.")
     return forecast_results
