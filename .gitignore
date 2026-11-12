@@ -6,6 +6,7 @@ venv/
 # Python cache
 __pycache__/
 *.py[cod]
+*.pyc
 
 # Environment variables and secrets
 .env
