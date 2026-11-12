@@ -9,6 +9,8 @@ from app.database.connection import Base, engine
 # Import model so SQLAlchemy can register it
 from app.models.project import Project
 
+from app.api.routes.auth import router as auth_router
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -44,3 +46,8 @@ def database_check():
         "database": "connected",
         "database_name": "gridpilot_db"
     }
+
+app.include_router(
+    auth_router,
+    prefix="/api"
+)
