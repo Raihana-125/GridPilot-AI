@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.database.connection import Base, engine
+from app.api.routes.auth import router as auth_router
 
 # Import model so SQLAlchemy can register it
 from app.models.project import Project
@@ -44,3 +45,8 @@ def database_check():
         "database": "connected",
         "database_name": "gridpilot_db"
     }
+
+app.include_router(
+    auth_router,
+    prefix="/api"
+)
