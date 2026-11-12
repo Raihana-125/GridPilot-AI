@@ -37,6 +37,15 @@ def get_current_user(
 
 ):
 
+     # Check missing token
+    if credentials is None:
+
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
     token = credentials.credentials
 
     try:
@@ -58,6 +67,7 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"}
         )
 
+    # Find user in database
     user = db.query(User).filter(
         User.id == user_id
     ).first()
