@@ -7,3 +7,4 @@ from app.models.site_configuration import SiteConfiguration
 from app.models.electricity_tariff import ElectricityTariff
 from app.models.forecast_result import ForecastResult
 from app.models.evaluation_metrics import EvaluationMetrics
+from app.models.user_ev_session import UserEVSession

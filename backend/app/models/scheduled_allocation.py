@@ -43,10 +43,10 @@ class ScheduledAllocation(Base):
     )
 
     session_id = Column(
-        Integer,
-        ForeignKey("ev_sessions.session_id"),
-        nullable=False,
-        index=True
+    Integer,
+    ForeignKey("user_ev_sessions.session_id"),
+    nullable=False,
+    index=True
     )
 
     # Allocation structure
@@ -74,8 +74,8 @@ class ScheduledAllocation(Base):
     )
 
     # Relationships
-    ev_session = relationship(
-        "EVSession",
+    user_ev_session = relationship(
+        "UserEVSession",
         back_populates="allocations"
     )
 
