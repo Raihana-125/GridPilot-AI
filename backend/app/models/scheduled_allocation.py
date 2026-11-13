@@ -35,9 +35,9 @@ class ScheduledAllocation(Base):
     )
 
     # Foreign Keys
-    run_id = Column(
-        BigInteger,
-        ForeignKey("schedule_runs.run_id"),
+    schedule_run_id = Column(
+        Integer,
+        ForeignKey("schedule_runs.schedule_run_id", ondelete="CASCADE"),
         nullable=False,
         index=True
     )

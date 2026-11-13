@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from sqlalchemy import String, Boolean, DateTime, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.connection import Base
 
@@ -47,3 +47,9 @@ class User(Base):
         server_default=func.now(),
         nullable=False
     )
+
+projects= relationship(
+    "Project",
+    back_populates="owner",
+    cascade="all, delete-orphan"
+)
