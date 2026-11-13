@@ -10,6 +10,8 @@ from app.models.user import User
 from app.schemas.auth import (
     UserRegister,
     UserLogin,
+    UserUpdate,
+    ChangePasswordRequest,
     UserResponse,
     TokenResponse
 )
@@ -148,3 +150,90 @@ def get_my_profile(
 ):
 
     return current_user
+
+# UPDATE PROFILE
+@router.patch("/me", response_model=UserResponse)
+def update_profile(
+    update_data: UserUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if not update_data.model_fields_set:
+        raise HTTPException(
+            status_code=400,
+            detail="No update data provided."
+        )
+
+    if update_data.username is not None:
+        existing_username = db.query(User).filter(
+            User.username == update_data.username,
+            User.id != current_user.id
+        ).first()
+
+        if existing_username:
+            raise HTTPException(
+                status_code=409,
+                detail="Username already taken."
+            )
+
+        current_user.username = update_data.username
+
+    if update_data.email is not None:
+        existing_email = db.query(User).filter(
+            User.email == update_data.email,
+            User.id != current_user.id
+        ).first()
+
+        if existing_email:
+            raise HTTPException(
+                status_code=409,
+                detail="Email already registered."
+            )
+
+        current_user.email = update_data.email
+
+    try:
+        db.commit()
+        db.refresh(current_user)
+
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Email or username already exists."
+        )
+
+    return current_user
+
+# CHANGE PASSWORD
+@router.post("/change-password")
+def change_password(
+    password_data: ChangePasswordRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if not verify_password(
+        password_data.current_password,
+        current_user.hashed_password
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Current password is incorrect."
+        )
+
+    if password_data.current_password == password_data.new_password:
+        raise HTTPException(
+            status_code=400,
+            detail="New password must be different."
+        )
+
+    current_user.hashed_password = hash_password(
+        password_data.new_password
+    )
+
+    db.commit()
+
+    return {
+        "message": "Password changed successfully."
+    }
+

@@ -104,7 +104,7 @@ class ScheduleRun(Base):
     )
 
     allocations = relationship(
-    "ScheduledAllocation",
-    back_populates="schedule_run",
-    cascade="all, delete-orphan"
+        "ScheduledAllocation",
+        back_populates="schedule_run",
+        cascade="all, delete-orphan"
     )

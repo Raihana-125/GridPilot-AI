@@ -21,7 +21,7 @@ class ScheduledAllocation(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "run_id",
+            "schedule_run_id",
             "session_id",
             "slot_index",
             name="uq_run_session_slot"

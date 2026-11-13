@@ -38,11 +38,7 @@ class EVSession(Base):
     duration_category = Column(String(50), nullable=False)
 
     # Relationships
-    allocations = relationship(
-        "ScheduledAllocation",
-        back_populates="ev_session"
-    )
-
+    
     project = relationship(
         "Project",
         back_populates="sessions"

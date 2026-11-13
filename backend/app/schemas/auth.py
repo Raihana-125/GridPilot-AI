@@ -46,6 +46,34 @@ class UserLogin(BaseModel):
         return str(value).strip().lower()
 
 
+class UserUpdate(BaseModel):
+    username: str | None = Field(default=None, min_length=3, max_length=30)
+    email: EmailStr | None = None
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value):
+        if value is not None:
+            value = value.strip()
+
+            if not re.fullmatch(r"[A-Za-z0-9_]{3,30}", value):
+                raise ValueError(
+                    "Username can contain only letters, numbers and underscores."
+                )
+
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value):
+        return value.strip().lower() if value else value
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+    
+
 class UserResponse(BaseModel):
 
     id: int
