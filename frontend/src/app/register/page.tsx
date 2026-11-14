@@ -1,27 +1,23 @@
+
 "use client";
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import AuthLayout from "@/components/auth/AuthLayout";
 
 const inputClass =
   "mt-2 w-full rounded-xl border border-white/10 bg-[#0B110E] px-4 py-3.5 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/10";
 
 export default function RegisterPage() {
-  const router = useRouter();
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
 
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -29,7 +25,9 @@ export default function RegisterPage() {
     setNotice("");
 
     if (!/^[A-Za-z0-9_]{3,30}$/.test(username.trim())) {
-      setError("Username must contain 3–30 letters, numbers or underscores.");
+      setError(
+        "Username must contain 3–30 letters, numbers or underscores."
+      );
       return;
     }
 
@@ -43,17 +41,14 @@ export default function RegisterPage() {
       return;
     }
 
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-
     setIsSubmitting(true);
 
     try {
       const response = await fetch("/api/auth/register", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+        },
         credentials: "same-origin",
         body: JSON.stringify({
           username: username.trim(),
@@ -66,11 +61,17 @@ export default function RegisterPage() {
 
       if (!response.ok) {
         const detail = data?.detail;
+
         const message =
           typeof detail === "string"
             ? detail
             : Array.isArray(detail)
-              ? detail.map((item: { msg?: string }) => item.msg || "Invalid input").join(" ")
+              ? detail
+                  .map(
+                    (item: { msg?: string }) =>
+                      item.msg || "Invalid input"
+                  )
+                  .join(" ")
               : "Unable to create account. Please try again.";
 
         setError(message);
@@ -78,14 +79,16 @@ export default function RegisterPage() {
       }
 
       setPassword("");
-      setConfirmPassword("");
       setNotice("Account created successfully! Please sign in.");
     } catch {
-      setError("Unable to connect to authentication service. Please try again.");
+      setError(
+        "Unable to connect to authentication service. Please try again."
+      );
     } finally {
       setIsSubmitting(false);
     }
   }
+
   return (
     <AuthLayout
       footer={
@@ -115,9 +118,12 @@ export default function RegisterPage() {
       </div>
 
       <form onSubmit={handleSubmit} className="mt-7 space-y-4">
-
+        {/* USERNAME */}
         <div>
-          <label htmlFor="username" className="text-xs font-semibold text-slate-300">
+          <label
+            htmlFor="username"
+            className="text-xs font-semibold text-slate-300"
+          >
             Username
           </label>
 
@@ -135,8 +141,12 @@ export default function RegisterPage() {
           />
         </div>
 
+        {/* EMAIL */}
         <div>
-          <label htmlFor="email" className="text-xs font-semibold text-slate-300">
+          <label
+            htmlFor="email"
+            className="text-xs font-semibold text-slate-300"
+          >
             Email Address
           </label>
 
@@ -153,8 +163,12 @@ export default function RegisterPage() {
           />
         </div>
 
+        {/* PASSWORD */}
         <div>
-          <label htmlFor="password" className="text-xs font-semibold text-slate-300">
+          <label
+            htmlFor="password"
+            className="text-xs font-semibold text-slate-300"
+          >
             Password
           </label>
 
@@ -182,46 +196,27 @@ export default function RegisterPage() {
           </div>
         </div>
 
-        <div>
-          <label htmlFor="confirmPassword" className="text-xs font-semibold text-slate-300">
-            Confirm Password
-          </label>
-
-          <div className="relative">
-            <input
-              id="confirmPassword"
-              type={showConfirm ? "text" : "password"}
-              autoComplete="new-password"
-              required
-              maxLength={128}
-              placeholder="Re-enter your password"
-              value={confirmPassword}
-              onChange={(event) => setConfirmPassword(event.target.value)}
-              className={`${inputClass} pr-16`}
-            />
-
-            <button
-              type="button"
-              onClick={() => setShowConfirm(!showConfirm)}
-              className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500 hover:text-emerald-400"
-            >
-              {showConfirm ? "HIDE" : "SHOW"}
-            </button>
-          </div>
-        </div>
-
+        {/* ERROR MESSAGE */}
         {error && (
-          <p role="alert" className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs leading-5 text-red-300">
+          <p
+            role="alert"
+            className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs leading-5 text-red-300"
+          >
             {error}
           </p>
         )}
 
+        {/* SUCCESS MESSAGE */}
         {notice && (
-          <p role="status" className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-xs leading-5 text-emerald-300">
+          <p
+            role="status"
+            className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-xs leading-5 text-emerald-300"
+          >
             {notice}
           </p>
         )}
 
+        {/* SUBMIT BUTTON */}
         <button
           type="submit"
           disabled={isSubmitting}
@@ -230,7 +225,6 @@ export default function RegisterPage() {
           {isSubmitting ? "Creating Account..." : "Create Account"}
           <span aria-hidden="true">→</span>
         </button>
-
       </form>
     </AuthLayout>
   );

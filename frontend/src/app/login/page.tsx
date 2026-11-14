@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState, type FormEvent } from "react";
@@ -10,18 +11,17 @@ const inputClass =
 
 export default function LoginPage() {
   const router = useRouter();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    setNotice("");
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setError("Please enter a valid email address.");
@@ -38,7 +38,9 @@ export default function LoginPage() {
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+        },
         credentials: "same-origin",
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
@@ -50,11 +52,17 @@ export default function LoginPage() {
 
       if (!response.ok) {
         const detail = data?.detail;
+
         const message =
           typeof detail === "string"
             ? detail
             : Array.isArray(detail)
-              ? detail.map((item: { msg?: string }) => item.msg || "Invalid input").join(" ")
+              ? detail
+                  .map(
+                    (item: { msg?: string }) =>
+                      item.msg || "Invalid input"
+                  )
+                  .join(" ")
               : "Unable to sign in. Please try again.";
 
         setError(message);
@@ -64,11 +72,14 @@ export default function LoginPage() {
       router.replace("/dashboard");
       router.refresh();
     } catch {
-      setError("Unable to connect to authentication service. Please try again.");
+      setError(
+        "Unable to connect to authentication service. Please try again."
+      );
     } finally {
       setIsSubmitting(false);
     }
   }
+
   return (
     <AuthLayout
       footer={
@@ -99,8 +110,12 @@ export default function LoginPage() {
 
       <form onSubmit={handleSubmit} className="mt-8 space-y-5">
 
+        {/* EMAIL ADDRESS */}
         <div>
-          <label htmlFor="email" className="text-xs font-semibold text-slate-300">
+          <label
+            htmlFor="email"
+            className="text-xs font-semibold text-slate-300"
+          >
             Email Address
           </label>
 
@@ -117,12 +132,14 @@ export default function LoginPage() {
           />
         </div>
 
+        {/* PASSWORD */}
         <div>
-          <div className="flex items-center justify-between">
-            <label htmlFor="password" className="text-xs font-semibold text-slate-300">
-              Password
-            </label>
-          </div>
+          <label
+            htmlFor="password"
+            className="text-xs font-semibold text-slate-300"
+          >
+            Password
+          </label>
 
           <div className="relative">
             <input
@@ -141,25 +158,26 @@ export default function LoginPage() {
               type="button"
               onClick={() => setShowPassword(!showPassword)}
               className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500 transition hover:text-emerald-400"
-              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-label={
+                showPassword ? "Hide password" : "Show password"
+              }
             >
               {showPassword ? "HIDE" : "SHOW"}
             </button>
           </div>
         </div>
 
+        {/* ERROR MESSAGE */}
         {error && (
-          <p role="alert" className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs text-red-300">
+          <p
+            role="alert"
+            className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs text-red-300"
+          >
             {error}
           </p>
         )}
 
-        {notice && (
-          <p role="status" className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-xs leading-5 text-emerald-300">
-            {notice}
-          </p>
-        )}
-
+        {/* LOGIN BUTTON */}
         <button
           type="submit"
           disabled={isSubmitting}
@@ -171,11 +189,14 @@ export default function LoginPage() {
 
       </form>
 
+      {/* FOOTER BRANDING */}
       <div className="mt-7 flex items-center gap-3">
         <div className="h-px flex-1 bg-white/[0.08]" />
+
         <span className="text-[10px] tracking-wider text-slate-600">
           GRIDPILOT AI
         </span>
+
         <div className="h-px flex-1 bg-white/[0.08]" />
       </div>
     </AuthLayout>
