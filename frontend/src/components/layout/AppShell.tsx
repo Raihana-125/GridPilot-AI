@@ -5,16 +5,12 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import Sidebar from "./Sidebar";
 
+const PREVIEW_MODE = true;
+
 const pageTitles: Record<string, string> = {
   dashboard: "Dashboard",
-  projects: "Projects",
-  configuration: "Configuration",
+  profile: "Profile & Security",
   "ev-sessions": "EV Sessions",
-  tariff: "Electricity Tariff",
-  forecast: "Demand Forecast",
-  schedule: "Charging Schedule",
-  comparison: "Evaluation & Comparison",
-  reports: "Reports",
 };
 
 type AuthUser = {
@@ -37,7 +33,7 @@ export default function AppShell({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authStatus, setAuthStatus] =
-    useState<AuthStatus>("checking");
+    useState<AuthStatus>(PREVIEW_MODE ? "authenticated" : "checking");
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -52,7 +48,7 @@ export default function AppShell({
 
   // Verify the user's authentication session.
   useEffect(() => {
-    if (isAuthPage) return;
+    if (isAuthPage || PREVIEW_MODE) return;
 
     const controller = new AbortController();
 
@@ -269,28 +265,35 @@ export default function AppShell({
 
             <div className="flex items-center gap-3">
 
-              <div className="hidden text-right sm:block">
-                <p className="text-xs font-semibold text-slate-200">
-                  {user?.username}
-                </p>
+              {PREVIEW_MODE ? (
+                <span className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-300">
+                  Preview Mode
+                </span>
+              ) : (
+                <>
+                  <div className="hidden text-right sm:block">
+                    <p className="text-xs font-semibold text-slate-200">
+                      {user?.username}
+                    </p>
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      {user?.email}
+                    </p>
+                  </div>
 
-                <p className="mt-1 text-[10px] text-slate-500">
-                  {user?.email}
-                </p>
-              </div>
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500 text-sm font-bold text-[#06130D]">
+                    {user?.username.slice(0, 2).toUpperCase() || "GP"}
+                  </div>
 
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500 text-sm font-bold text-[#06130D]">
-                {user?.username.slice(0, 2).toUpperCase() || "GP"}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleLogout}
-                disabled={isLoggingOut}
-                className="rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-red-400/30 hover:text-red-400 disabled:opacity-50"
-              >
-                {isLoggingOut ? "Signing out..." : "Logout"}
-              </button>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    disabled={isLoggingOut}
+                    className="rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-red-400/30 hover:text-red-400 disabled:opacity-50"
+                  >
+                    {isLoggingOut ? "Signing out..." : "Logout"}
+                  </button>
+                </>
+              )}
 
             </div>
           </header>
