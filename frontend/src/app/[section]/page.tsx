@@ -1,8 +1,5 @@
 
-"use client";
-
 import Link from "next/link";
-import { useParams } from "next/navigation";
 
 const modules: Record<string, { title: string; description: string }> = {
   dashboard: {
@@ -435,9 +432,14 @@ function DashboardView() {
   );
 }
 
-export default function SectionPage() {
-  const params = useParams<{ section: string }>();
-  const section = params.section;
+export const instant = false;
+
+export default async function SectionPage({
+  params,
+}: {
+  params: Promise<{ section: string }>;
+}) {
+  const { section } = await params;
   const page = modules[section];
 
   if (!page) {
