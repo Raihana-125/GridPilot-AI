@@ -5,6 +5,7 @@ from input_validator import InputValidator
 from evaluation_metrics import EvaluationMetrics
 from api_contract import APIContractSerializer
 from optimization_engine import run_ev_optimization
+from baselines import BaselineScheduler  # <--- নতুন বেসলাইন মডিউল ইমপোর্ট করা হলো
 
 
 def main():
@@ -39,6 +40,11 @@ def main():
     site_power_limit_kw = 10000.0
     optimized_df, cost_metrics = run_ev_optimization(df, site_power_limit_kw)
 
+    # ৪.৫ Running Baseline Schedulers (FCFS & Equal-Share) <--- নতুন বেসলাইন রান
+    print("--- Running Baseline Schedulers ---")
+    fcfs_df = BaselineScheduler.run_fcfs(df.head(10), site_power_limit_kw)
+    equal_share_df = BaselineScheduler.run_equal_share(df.head(10), site_power_limit_kw)
+
     # ৫. Evaluation Metrics (EvaluationMetrics)
     metrics_evaluator = EvaluationMetrics()
     eval_results = metrics_evaluator.calculate_all_metrics(
@@ -47,6 +53,12 @@ def main():
         peak_rate=0.28,
         off_peak_rate=0.12,
     )
+
+    # বেসলাইনের সামারি ইভালুয়েশন রেজাল্টের সাথে যুক্ত করা হলো
+    eval_results["baselines_summary"] = {
+        "fcfs_total_power_kW": float(fcfs_df["FCFS_Power_kW"].sum()) if "FCFS_Power_kW" in fcfs_df.columns else 0.0,
+        "equal_share_total_power_kW": float(equal_share_df["EqualShare_Power_kW"].sum()) if "EqualShare_Power_kW" in equal_share_df.columns else 0.0
+    }
 
     # ৬. API Contract Formatting (APIContractSerializer)
     final_api_output = APIContractSerializer.format_pipeline_output(
