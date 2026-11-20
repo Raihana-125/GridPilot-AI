@@ -2,7 +2,12 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 
 class UserEVSessionCreate(BaseModel):
@@ -20,12 +25,12 @@ class UserEVSessionCreate(BaseModel):
 
         if self.arrival_time.tzinfo is None:
             raise ValueError(
-                "arrival_time must include a timezone offset"
+                "arrival_time must include timezone offset"
             )
 
         if self.departure_time.tzinfo is None:
             raise ValueError(
-                "departure_time must include a timezone offset"
+                "departure_time must include timezone offset"
             )
 
         if self.departure_time <= self.arrival_time:
@@ -48,6 +53,24 @@ class UserEVSessionCreate(BaseModel):
             )
 
         return self
+
+
+# New schema for PATCH requests
+class UserEVSessionUpdate(BaseModel):
+
+    arrival_time: datetime | None = None
+
+    departure_time: datetime | None = None
+
+    required_energy_kwh: Decimal | None = Field(
+        default=None,
+        gt=0
+    )
+
+    max_charging_power_kw: Decimal | None = Field(
+        default=None,
+        gt=0
+    )
 
 
 class UserEVSessionResponse(BaseModel):

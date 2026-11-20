@@ -5,8 +5,11 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.database.connection import Base, engine
+
 from app.api.routes.auth import router as auth_router
 from app.api.routes.user_ev_sessions import router as user_ev_sessions_router
+from app.api.routes.site_configurations import (router as site_configurations_router)
+from app.api.routes.electricity_tariffs import (router as electricity_tariffs_router)
 
 import app.models.init_models 
 
@@ -53,5 +56,15 @@ app.include_router(
 
 app.include_router(
     user_ev_sessions_router,
+    prefix="/api"
+)
+
+app.include_router(
+    site_configurations_router,
+    prefix="/api"
+)
+
+app.include_router(
+    electricity_tariffs_router,
     prefix="/api"
 )
