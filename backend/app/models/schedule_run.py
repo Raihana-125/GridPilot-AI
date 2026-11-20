@@ -1,57 +1,108 @@
 
-from sqlalchemy import (
-    Column,
-    BigInteger,
-    String,
-    DateTime,
-    Numeric,
-    Integer,
-    func
-)
+from datetime import datetime, timezone
 
-from sqlalchemy.orm import relationship
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Integer,
+    JSON,
+    Numeric,
+    String,
+    Text,
+)
+from decimal import Decimal
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.connection import Base
 
 
 class ScheduleRun(Base):
-
     __tablename__ = "schedule_runs"
 
-    run_id = Column(BigInteger, primary_key=True, autoincrement=True)
-
-    # Application execution status
-    run_status = Column(
-        String(20),
-        nullable=False,
-        default="completed"
+    schedule_run_id: Mapped[int] = mapped_column(
+        primary_key=True,
+        autoincrement=True
     )
 
-    # Status returned by optimization solver
-    solver_status = Column(String(30), nullable=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.project_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
 
-    # SESSION, TIME_SLOT, or MIXED
-    allocation_granularity = Column(
+    run_name: Mapped[str | None] = mapped_column(
+        String(150),
+        nullable=True
+    )
+
+    status: Mapped[str] = mapped_column(
         String(20),
+        default="pending",
+        nullable=False,
+        index=True
+    )
+
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    total_optimized_power_kw: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 4),
+        nullable=True
+    )
+
+    estimated_cost_usd: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 4),
+        nullable=True
+    )
+
+    error_message: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True
+    )
+
+    input_snapshot: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True
+    )
+
+    result_summary: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
         nullable=False
     )
 
-    # Optional summary information
-    total_sessions = Column(Integer, nullable=True)
+    # Relationships
 
-    total_energy_kwh = Column(Numeric(14, 4), nullable=True)
-
-    total_cost = Column(Numeric(14, 4), nullable=True)
-
-    peak_power_kw = Column(Numeric(12, 4), nullable=True)
-
-    created_at = Column(
-        DateTime,
-        nullable=False,
-        server_default=func.now()
+    project = relationship(
+        "Project",
+        back_populates="schedule_runs"
     )
 
-    # Relationship with allocations
+    forecast_results = relationship(
+        "ForecastResult",
+        back_populates="schedule_run",
+        cascade="all, delete-orphan"
+    )
+
+    evaluation_metrics = relationship(
+        "EvaluationMetrics",
+        back_populates="schedule_run",
+        uselist=False,
+        cascade="all, delete-orphan"
+    )
+
     allocations = relationship(
         "ScheduledAllocation",
         back_populates="schedule_run",

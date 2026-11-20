@@ -21,7 +21,7 @@ class ScheduledAllocation(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "run_id",
+            "schedule_run_id",
             "session_id",
             "slot_index",
             name="uq_run_session_slot"
@@ -35,18 +35,18 @@ class ScheduledAllocation(Base):
     )
 
     # Foreign Keys
-    run_id = Column(
-        BigInteger,
-        ForeignKey("schedule_runs.run_id"),
+    schedule_run_id = Column(
+        Integer,
+        ForeignKey("schedule_runs.schedule_run_id", ondelete="CASCADE"),
         nullable=False,
         index=True
     )
 
     session_id = Column(
-        Integer,
-        ForeignKey("ev_sessions.session_id"),
-        nullable=False,
-        index=True
+    Integer,
+    ForeignKey("user_ev_sessions.session_id"),
+    nullable=False,
+    index=True
     )
 
     # Allocation structure
@@ -74,8 +74,8 @@ class ScheduledAllocation(Base):
     )
 
     # Relationships
-    ev_session = relationship(
-        "EVSession",
+    user_ev_session = relationship(
+        "UserEVSession",
         back_populates="allocations"
     )
 
