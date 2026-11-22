@@ -9,8 +9,10 @@ const PREVIEW_MODE = true;
 
 const pageTitles: Record<string, string> = {
   dashboard: "Dashboard",
+  projects: "Projects",
   profile: "Profile & Security",
   "ev-sessions": "EV Sessions",
+  "site-configuration": "Site Configuration",
 };
 
 type AuthUser = {

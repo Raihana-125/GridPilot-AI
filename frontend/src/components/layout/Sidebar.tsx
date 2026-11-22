@@ -11,8 +11,10 @@ type SidebarProps = {
 
 const navigation = [
   { label: "Dashboard", href: "/dashboard", icon: "dashboard" },
+  { label: "Projects", href: "/projects", icon: "projects" },
   { label: "Profile & Security", href: "/profile", icon: "profile" },
   { label: "EV Sessions", href: "/ev-sessions", icon: "car" },
+  { label: "Site Configuration", href: "/site-configuration", icon: "settings" },
 ];
 
 function NavIcon({ name }: { name: string }) {
@@ -34,6 +36,24 @@ function NavIcon({ name }: { name: string }) {
         <rect x="14" y="3" width="7" height="7" rx="1" />
         <rect x="3" y="14" width="7" height="7" rx="1" />
         <rect x="14" y="14" width="7" height="7" rx="1" />
+      </svg>
+    );
+  }
+
+  if (name === "projects") {
+    return (
+      <svg {...common}>
+        <path d="M3 7h7l2 2h9v10H3z" />
+        <path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h3" />
+      </svg>
+    );
+  }
+
+  if (name === "settings") {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.09-.02a1.7 1.7 0 0 0-1.77.7l-.05.08h-3.4l-.04-.08a1.7 1.7 0 0 0-1.78-.7l-.08.02-1.7-2.94.05-.06A1.7 1.7 0 0 0 9.6 15l-.08-.04v-3.4l.08-.04a1.7 1.7 0 0 0-.34-1.88l-.05-.06 1.7-2.94.08.02a1.7 1.7 0 0 0 1.78-.7l.04-.08h3.4l.05.08a1.7 1.7 0 0 0 1.77.7l.09-.02 1.7 2.94-.06.06A1.7 1.7 0 0 0 19.4 15z" />
       </svg>
     );
   }
