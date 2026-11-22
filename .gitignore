@@ -1,3 +1,12 @@
+# macOS system files
+.DS_Store
+**/.DS_Store
+Thumbs.db
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
 
 # Python virtual environment
 .venv/
@@ -8,8 +17,8 @@ __pycache__/
 *.py[cod]
 *.pyc
 
-# Environment variables and secrets
-.env
+# Frontend backups
+frontend-backup/
 
 # IDE
 .vscode/
@@ -19,11 +28,7 @@ __pycache__/
 .coverage
 htmlcov/
 
-# OS files
-.DS_Store
-Thumbs.db
-
-# CSV files
+# CSV and generated data
 data/raw/
 data/processed/
 data/outputs/

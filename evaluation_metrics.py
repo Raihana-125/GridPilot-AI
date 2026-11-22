@@ -12,8 +12,8 @@ class EvaluationMetrics:
     print("--- Running Advanced Evaluation Metrics ---")
 
     opt_powers = df_optimized["Optimized_Power_kW"].values
-    
-    
+
+
     base_powers = (
         df_baseline["El_kWh"]
         .astype(str)

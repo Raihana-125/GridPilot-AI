@@ -5,14 +5,14 @@ import pandas as pd
 def run_ev_optimization(df, site_power_limit_kw=10000.0):
   print("--- Running PuLP Optimization Engine ---")
 
- 
+
   df_subset = df.head(10).copy()
   sessions = df_subset["session_ID"].tolist()
 
- 
+
   prob = pulp.LpProblem("EV_Charging_Optimization", pulp.LpMinimize)
 
- 
+
   x = pulp.LpVariable.dicts(
       "Power_kW", sessions, lowBound=0, upBound=site_power_limit_kw, cat="Continuous"
   )

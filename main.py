@@ -67,7 +67,7 @@ def main():
     print(f" Optimized schedule successfully saved to {output_filename}")
 
     print("\n--- Pipeline Execution Completed Successfully ---")
-    
+
     output_str = json.dumps(final_api_output, indent=4)
     print(output_str[:400] + "\n... [Output Truncated for Display]")
 
