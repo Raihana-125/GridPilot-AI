@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
 import pandas as pd
 
 from demand_forecaster import DemandForecaster
@@ -20,43 +21,54 @@ def load_ev_dataset(csv_path: Path) -> pd.DataFrame:
     return df
 
 
-def main():
-    print("=== GridPilot AI: EV Charging Optimization Pipeline ===")
+def run_pipeline(
+    df: Optional[pd.DataFrame] = None,
+    csv_path: Optional[str | Path] = None,
+    site_power_limit_kw: float = 10000.0,
+    forecast_model: str = "SimpleMovingAverage",
+    forecast_horizon: int = 24,
+    peak_rate: float = 0.28,
+    off_peak_rate: float = 0.12,
+    save_artifacts: bool = False,
+    json_filename: str = "api_response_contract.json",
+    csv_output_filename: str = "optimized_charging_schedule.csv",
+) -> Tuple[Dict[str, Any], pd.DataFrame]:
+    """
+    Execute the GridPilot-AI pipeline using a DataFrame provided by the backend
+    service layer (or an optional csv_path). Returns (payload_dict, optimized_df).
+    """
+    source_label = "backend_dataframe"
 
-    # ১. Loading the dataset (CSV file)
-    default_csv = Path(r"C:\Users\USER\Downloads\cleaned_ev_sessions.csv")
-    fallback_csv = Path("Dataset 1_EV charging reports.csv")
-    csv_path = default_csv if default_csv.exists() else fallback_csv
+    if df is None:
+        if csv_path is None:
+            raise ValueError(
+                "Either 'df' (from backend dataset service) or 'csv_path' must be provided."
+            )
+        resolved_path = Path(csv_path)
+        if not resolved_path.exists():
+            raise FileNotFoundError(f"Dataset file not found at: {resolved_path}")
+        df = load_ev_dataset(resolved_path)
+        source_label = str(resolved_path)
+    else:
+        df = df.copy()
+        df.columns = [str(col).strip() for col in df.columns]
 
-    if not csv_path.exists():
-        print(f"Error: Could not find dataset at {default_csv} or {fallback_csv}")
-        return
-
-    df = load_ev_dataset(csv_path)
-    print(f"Loaded dataset successfully ({csv_path.name}): {len(df)} rows found.")
-    print("Columns in dataset:", df.columns.tolist())
-
-    # ২. Data validation (InputValidator)
+    # ১. Data validation (InputValidator)
     validator = InputValidator()
     if not validator.validate_session_data(df):
-        print("Validation Errors Found:")
-        for err in validator.get_validation_errors():
-            print(f"  - {err}")
-        return
-    print("Data Validation Passed!")
+        errors = validator.get_validation_errors()
+        raise ValueError(f"Data validation failed: {errors}")
 
-    # ৩. Demand Forecasting (DemandForecaster)
+    # ২. Demand Forecasting (DemandForecaster)
     forecaster = DemandForecaster(
-        model_name="SimpleMovingAverage", forecast_horizon=24
+        model_name=forecast_model, forecast_horizon=forecast_horizon
     )
     forecast_results = forecaster.forecast_demand(df)
 
-    # ৪. PuLP Optimization run (optimization_engine)
-    site_power_limit_kw = 10000.0
+    # ৩. Optimization run (optimization_engine)
     optimized_df, cost_metrics = run_ev_optimization(df, site_power_limit_kw)
 
-    # ৪.৫ Running Baseline Schedulers (FCFS & Equal-Share)
-    print("--- Running Baseline Schedulers ---")
+    # ৪. Baseline Schedulers (FCFS & Equal-Share)
     fcfs_df = BaselineScheduler.run_fcfs(df, site_power_limit_kw)
     equal_share_df = BaselineScheduler.run_equal_share(df, site_power_limit_kw)
 
@@ -67,38 +79,32 @@ def main():
         df_optimized=optimized_df,
         df_fcfs=fcfs_df,
         df_equal_share=equal_share_df,
-        peak_rate=0.28,
-        off_peak_rate=0.12,
+        peak_rate=peak_rate,
+        off_peak_rate=off_peak_rate,
     )
 
-    # ৬. API Contract Formatting (APIContractSerializer)
+    # ৬. API Contract Formatting (APIContractSerializer -> Python dict)
     payload_dict = APIContractSerializer.build_payload(
         schedule_df=optimized_df,
         cost_metrics=cost_metrics,
         forecast_data=forecast_results,
         evaluation_metrics=eval_results,
         metadata={
-            "source_file": str(csv_path),
+            "source_file": source_label,
             "site_power_limit_kw": site_power_limit_kw,
             "row_count": len(df),
         },
     )
 
-    # ৭. JSON Contract File Saving (clean JSON object, not double-encoded string)
-    json_filename = "api_response_contract.json"
-    with open(json_filename, "w", encoding="utf-8") as f:
-        json.dump(payload_dict, f, indent=4, ensure_ascii=False)
-    print(f"JSON contract file generated successfully: {json_filename}")
+    # ৭. Optional artifact export (disabled by default for API service calls)
+    if save_artifacts:
+        with open(json_filename, "w", encoding="utf-8") as f:
+            json.dump(payload_dict, f, indent=4, ensure_ascii=False)
+        optimized_df.to_csv(csv_output_filename, index=False)
 
-    # ৮. CSV Schedule Export
-    output_filename = "optimized_charging_schedule.csv"
-    optimized_df.to_csv(output_filename, index=False)
-    print(f"Optimized schedule successfully saved to {output_filename}")
-
-    print("\n--- Pipeline Execution Completed Successfully ---")
-    output_str = json.dumps(payload_dict, indent=4, ensure_ascii=False)
-    print(output_str[:400] + "\n... [Output Truncated for Display]")
+    return payload_dict, optimized_df
 
 
 if __name__ == "__main__":
-    main()
+    # Backend service layer should call run_pipeline(df=...) directly.
+    print("GridPilot-AI main module loaded. Pass a DataFrame via run_pipeline(df=...).")
