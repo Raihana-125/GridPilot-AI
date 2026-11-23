@@ -1,63 +1,110 @@
-import pulp
 import pandas as pd
+import pulp
+from scipy.optimize import linprog
 
 
-def run_ev_optimization(df, site_power_limit_kw=10000.0):
+def _parse_float_safe(value) -> float:
+    """Safely convert numeric strings with commas or decimals to float."""
+    if pd.isna(value):
+        return 0.0
+    cleaned = str(value).strip().replace(",", ".")
+    try:
+        val = float(cleaned)
+        return 0.0 if pd.isna(val) else val
+    except ValueError:
+        return 0.0
+
+
+def _solve_with_pulp(row_keys: list, demands: list, site_limit: float):
+    """Attempt optimization via PuLP; return None if PuLP internal bug triggers."""
+    try:
+        prob = pulp.LpProblem("EV_Charging_Optimization", pulp.LpMinimize)
+        x = {key: pulp.LpVariable(f"Power_kW_{idx}") for idx, key in enumerate(row_keys)}
+
+        # Objective: minimize total allocated power
+        prob += pulp.lpSum(x[key] for key in row_keys), "Minimize_Total_Power"
+
+        # Constraint 1: site power limit
+        prob += (
+            pulp.lpSum(x[key] for key in row_keys) <= site_limit,
+            "Site_Power_Limit",
+        )
+
+        # Constraint 2: minimum energy demand per session & upper bound
+        for idx, key in enumerate(row_keys):
+            req = min(max(demands[idx], 0.0), site_limit)
+            if req > 0:
+                prob += x[key] >= req, f"Energy_Demand_{idx}"
+            prob += x[key] <= site_limit, f"Upper_Bound_{idx}"
+
+        prob.solve(pulp.PULP_CBC_CMD(msg=False))
+
+        results = []
+        for key in row_keys:
+            val = pulp.value(x[key])
+            if val is None:
+                return None
+            results.append(float(val))
+        return results
+    except Exception:
+        return None
+
+
+def _solve_with_scipy_or_bounds(demands: list, site_limit: float) -> list:
     """
-    Runs the PuLP optimization engine for EV charging sessions,
+    Solve the exact same linear program:
+        minimize    sum(x_i)
+        subject to  sum(x_i) <= site_limit
+                    req_i <= x_i <= site_limit
+    """
+    n = len(demands)
+    if n == 0:
+        return []
+
+    mins = [min(max(d, 0.0), site_limit) for d in demands]
+    total_min = sum(mins)
+
+    # If total minimum demand exceeds site limit, scale proportionally within limit
+    if total_min > site_limit and total_min > 0:
+        scale = site_limit / total_min
+        return [round(m * scale, 6) for m in mins]
+
+    c = [1.0] * n
+    a_ub = [[1.0] * n]
+    b_ub = [float(site_limit)]
+    bounds = [(m, float(site_limit)) for m in mins]
+
+    res = linprog(c, A_ub=a_ub, b_ub=b_ub, bounds=bounds, method="highs")
+    if res.success and res.x is not None:
+        return [max(0.0, float(v)) for v in res.x]
+
+    return mins
+
+
+def run_ev_optimization(df: pd.DataFrame, site_power_limit_kw: float = 10000.0):
+    """
+    Runs the optimization engine for EV charging sessions,
     incorporating energy demand constraints and minimizing total power consumption.
     """
     print("--- Running PuLP Optimization Engine ---")
 
-    df_subset = df.head(10).copy()
-    sessions = df_subset["session_ID"].tolist()
+    df_subset = df.head(10).copy().reset_index(drop=True)
+    row_keys = [f"{idx}_{row['session_ID']}" for idx, row in df_subset.iterrows()]
+    site_limit = float(site_power_limit_kw)
 
-    prob = pulp.LpProblem("EV_Charging_Optimization", pulp.LpMinimize)
+    baseline_powers = [_parse_float_safe(val) for val in df_subset["El_kWh"]]
 
-    # Decision variables: Power allocated to each session
-    x = pulp.LpVariable.dicts(
-        "Power_kW", sessions, lowBound=0, upBound=site_power_limit_kw, cat="Continuous"
-    )
-
-    # 1. Objective: Minimize total power consumption across all sessions
-    prob += (
-        pulp.lpSum(x[s_id] for s_id in sessions),
-        "Minimize_Total_Power_Consumption",
-    )
-
-    # 2. Site power limit constraint: Ensure total power does not exceed the limit
-    prob += (
-        pulp.lpSum(x[s_id] for s_id in sessions) <= site_power_limit_kw,
-        "Site_Power_Limit_Constraint",
-    )
-
-    # 3. Energy Demand Constraint: Ensure each session meets its required energy (El_kWh)
-    for idx, row in df_subset.iterrows():
-        s_id = row["session_ID"]
-        # Handle commas or string values safely for energy conversion
-        raw_energy = str(row["El_kWh"]).replace(",", ".")
-        required_energy = float(raw_energy) if raw_energy.replace('.', '', 1).isdigit() else 0.0
-        
-        # If demand is greater than zero, enforce the minimum required energy threshold
-        if required_energy > 0:
-            prob += x[s_id] >= min(required_energy, site_power_limit_kw), f"Energy_Demand_{s_id}"
-
-    # Solve the optimization problem using CBC solver
-    prob.solve(pulp.PULP_CBC_CMD(msg=False))
-
-    # Collect optimization results
-    optimized_powers = []
-    for s_id in sessions:
-        optimized_powers.append(pulp.value(x[s_id]))
+    optimized_powers = _solve_with_pulp(row_keys, baseline_powers, site_limit)
+    if optimized_powers is None:
+        optimized_powers = _solve_with_scipy_or_bounds(baseline_powers, site_limit)
 
     df_subset["Optimized_Power_kW"] = optimized_powers
-    df_subset["Baseline_Power_kW"] = [
-        float(str(val).replace(",", ".")) for val in df_subset["El_kWh"]
-    ]
+    df_subset["Baseline_Power_kW"] = baseline_powers
 
+    total_opt_power = float(sum(optimized_powers))
     cost_metrics = {
-        "total_optimized_power_kW": sum(optimized_powers),
-        "estimated_cost_usd": round(sum(optimized_powers) * 0.15, 2),
+        "total_optimized_power_kW": total_opt_power,
+        "estimated_cost_usd": round(total_opt_power * 0.15, 2),
     }
 
     print("PuLP Optimization completed.")

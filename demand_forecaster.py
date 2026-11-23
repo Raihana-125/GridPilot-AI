@@ -43,7 +43,9 @@ class DemandForecaster:
                 break
 
         if time_col is not None:
-            df["timestamp"] = pd.to_datetime(df[time_col], errors="coerce")
+            df["timestamp"] = pd.to_datetime(
+    df[time_col], dayfirst=True, errors="coerce"
+)
             df = df.dropna(subset=["timestamp"]).sort_values("timestamp")
 
         # Fallback if no valid timestamps exist in dataset
