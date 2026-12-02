@@ -19,10 +19,6 @@ from app.models.forecast_result import ForecastResult
 from app.models.evaluation_metrics import EvaluationMetrics
 
 
-# ---------------------------------------------------------
-# MODEL IMPORT PATH
-# ---------------------------------------------------------
-
 from app.services.historical_dataset_service import load_historical_dataset
 
 from model_engine.demand_forecaster import DemandForecaster
@@ -266,114 +262,138 @@ def save_allocations(
     original_df: pd.DataFrame,
     optimized_df: pd.DataFrame,
     fcfs_df: pd.DataFrame,
+    equal_share_df: pd.DataFrame,
     slot_hours: float,
 ):
     allocation_count = 0
 
-    # Map database session IDs to source rows.
-    session_ids = {
-        int(row["session_ID"])
-        for _, row in original_df.iterrows()
-    }
+    session_windows = {}
 
-    # -------------------------------
-    # BASELINE: FCFS
-    # -------------------------------
-
-    for _, row in fcfs_df.iterrows():
-
+    for _, row in original_df.iterrows():
         session_id = int(row["session_ID"])
 
-        if session_id not in session_ids:
-            continue
+        session_windows[session_id] = {
+            "arrival": pd.Timestamp(row["arrival_time"]),
+            "departure": pd.Timestamp(row["departure_time"]),
+        }
 
-        baseline_power = max(
-            0.0,
-            float(row.get("FCFS_Power_kW", 0.0))
-        )
-
-        required_energy = float(row["El_kWh"])
-
-        db.add(
-            ScheduledAllocation(
-                schedule_run_id=schedule_run_id,
-                session_id=session_id,
-                slot_index=-1,
-                allocation_type="baseline",
-                slot_start=None,
-                slot_end=None,
-                optimized_power_kw=baseline_power,
-                allocated_energy_kwh=min(
-                    required_energy,
-                    baseline_power * slot_hours
-                ),
-            )
-        )
-
-        allocation_count += 1
-
-    # -------------------------------
-    # OPTIMIZED: TIME SLOT ALLOCATIONS
-    # -------------------------------
-
-    for _, row in optimized_df.iterrows():
-
-        session_id = int(row["session_ID"])
-
-        raw_schedule = row.get(
-            "Time_Slot_Schedule", "{}"
-        )
-
+    def parse_schedule(raw_schedule):
         if isinstance(raw_schedule, dict):
-            slot_schedule = raw_schedule
+            return raw_schedule
 
-        elif isinstance(raw_schedule, str):
+        if isinstance(raw_schedule, str):
             try:
-                slot_schedule = ast.literal_eval(raw_schedule)
+                parsed = ast.literal_eval(raw_schedule)
+                return parsed if isinstance(parsed, dict) else {}
             except (ValueError, SyntaxError):
-                slot_schedule = {}
+                return {}
 
-        else:
-            slot_schedule = {}
+        return {}
 
-        sorted_slots = sorted(
-            slot_schedule.items(),
-            key=lambda item: pd.Timestamp(item[0])
-        )
+    def persist_strategy(
+        dataframe,
+        schedule_column,
+        allocation_type,
+    ):
+        nonlocal allocation_count
 
-        for slot_index, (slot_start, power) in enumerate(sorted_slots):
+        for _, row in dataframe.iterrows():
+            session_id = int(row["session_ID"])
 
-            power_kw = max(0.0, float(power))
-
-            if power_kw <= 0:
+            if session_id not in session_windows:
                 continue
 
-            start_dt = _to_naive_datetime(slot_start)
-            end_dt = start_dt + timedelta(
-                hours=slot_hours
+            raw_schedule = row.get(
+                schedule_column,
+                {},
             )
 
-            energy = power_kw * slot_hours
+            slot_schedule = parse_schedule(raw_schedule)
 
-            db.add(
-                ScheduledAllocation(
-                    schedule_run_id=schedule_run_id,
-                    session_id=session_id,
-                    slot_index=slot_index,
-                    allocation_type="optimized",
-                    slot_start=start_dt,
-                    slot_end=end_dt,
-                    optimized_power_kw=power_kw,
-                    allocated_energy_kwh=energy,
+            sorted_slots = sorted(
+                slot_schedule.items(),
+                key=lambda item: pd.Timestamp(item[0]),
+            )
+
+            for slot_index, (slot_start, power) in enumerate(
+                sorted_slots
+            ):
+                power_kw = max(0.0, float(power))
+
+                if power_kw <= 1e-9:
+                    continue
+
+                slot_start_ts = pd.Timestamp(slot_start)
+
+                slot_end_ts = (
+                    slot_start_ts
+                    + pd.Timedelta(hours=slot_hours)
                 )
-            )
 
-            allocation_count += 1
+                session_window = session_windows[session_id]
+
+                # Clip stored slot boundaries to the actual
+                # session arrival/departure window.
+                actual_start = max(
+                    slot_start_ts,
+                    session_window["arrival"],
+                )
+
+                actual_end = min(
+                    slot_end_ts,
+                    session_window["departure"],
+                )
+
+                if actual_end <= actual_start:
+                    continue
+
+                actual_duration_hours = (
+                    actual_end - actual_start
+                ).total_seconds() / 3600.0
+
+                allocated_energy = (
+                    power_kw * actual_duration_hours
+                )
+
+                db.add(
+                    ScheduledAllocation(
+                        schedule_run_id=schedule_run_id,
+                        session_id=session_id,
+                        slot_index=slot_index,
+                        allocation_type=allocation_type,
+                        slot_start=_to_naive_datetime(actual_start),
+                        slot_end=_to_naive_datetime(actual_end),
+                        optimized_power_kw=power_kw,
+                        allocated_energy_kwh=allocated_energy,
+                    )
+                )
+
+                allocation_count += 1
+
+    # 1. Optimized allocation
+    persist_strategy(
+        dataframe=optimized_df,
+        schedule_column="Time_Slot_Schedule",
+        allocation_type="optimized",
+    )
+
+    # 2. FCFS allocation
+    persist_strategy(
+        dataframe=fcfs_df,
+        schedule_column="FCFS_Time_Slot_Schedule",
+        allocation_type="fcfs",
+    )
+
+    # 3. Equal-share allocation
+    persist_strategy(
+        dataframe=equal_share_df,
+        schedule_column="EqualShare_Time_Slot_Schedule",
+        allocation_type="equal_share",
+    )
 
     db.flush()
 
     return allocation_count
-
 
 # ---------------------------------------------------------
 # EVALUATION METRICS STORAGE
@@ -526,11 +546,13 @@ def execute_scheduling_pipeline(
         fcfs_df = BaselineScheduler.run_fcfs(
             df,
             site_power_limit_kw=site_limit,
+            slot_hours=slot_hours,
         )
 
         equal_share_df = BaselineScheduler.run_equal_share(
             df,
             site_power_limit_kw=site_limit,
+            slot_hours=slot_hours,
         )
 
         # 8. Evaluation
@@ -556,6 +578,7 @@ def execute_scheduling_pipeline(
             original_df=df,
             optimized_df=optimized_df,
             fcfs_df=fcfs_df,
+            equal_share_df=equal_share_df,
             slot_hours=slot_hours,
         )
 

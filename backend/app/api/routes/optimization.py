@@ -1,6 +1,4 @@
 
-from datetime import datetime, timezone
-
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -24,8 +22,15 @@ router = APIRouter(
 class OptimizationRequest(BaseModel):
     run_name: str | None = Field(
         default="Optimization Run",
-        max_length=150
+        max_length=150,
     )
+
+
+ALLOCATION_TYPES = (
+    "optimized",
+    "fcfs",
+    "equal_share",
+)
 
 
 def check_project(project_id, current_user, db):
@@ -48,7 +53,7 @@ def check_run(project_id, run_id, current_user, db):
 
     run = db.query(ScheduleRun).join(
         Project,
-        Project.project_id == ScheduleRun.project_id
+        Project.project_id == ScheduleRun.project_id,
     ).filter(
         ScheduleRun.schedule_run_id == run_id,
         ScheduleRun.project_id == project_id,
@@ -99,7 +104,7 @@ def optimize_schedule(
     }
 
 
-# GET: OPTIMIZED AND BASELINE ALLOCATIONS
+# GET: OPTIMIZED, FCFS AND EQUAL-SHARE ALLOCATIONS
 
 @router.get("/schedule-runs/{run_id}/allocations")
 def get_schedule_allocations(
@@ -111,21 +116,29 @@ def get_schedule_allocations(
 ):
 
     check_run(
-        project_id, run_id, current_user, db
+        project_id,
+        run_id,
+        current_user,
+        db,
     )
+
+    if (
+        allocation_type is not None
+        and allocation_type not in ALLOCATION_TYPES
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "allocation_type must be one of: "
+                "optimized, fcfs, equal_share"
+            ),
+        )
 
     query = db.query(ScheduledAllocation).filter(
         ScheduledAllocation.schedule_run_id == run_id
     )
 
     if allocation_type is not None:
-
-        if allocation_type not in ("optimized", "baseline"):
-            raise HTTPException(
-                status_code=400,
-                detail="allocation_type must be optimized or baseline",
-            )
-
         query = query.filter(
             ScheduledAllocation.allocation_type == allocation_type
         )
@@ -137,8 +150,11 @@ def get_schedule_allocations(
         ScheduledAllocation.slot_index.asc(),
     ).all()
 
-    optimized = []
-    baseline = []
+    result = {
+        "optimized_allocations": [],
+        "fcfs_allocations": [],
+        "equal_share_allocations": [],
+    }
 
     for item in allocations:
 
@@ -150,19 +166,25 @@ def get_schedule_allocations(
             "allocation_type": item.allocation_type,
             "slot_start": item.slot_start,
             "slot_end": item.slot_end,
-            "power_kw": item.optimized_power_kw,
-            "allocated_energy_kwh": item.allocated_energy_kwh,
+            "power_kw": float(item.optimized_power_kw),
+            "allocated_energy_kwh": (
+                float(item.allocated_energy_kwh)
+                if item.allocated_energy_kwh is not None
+                else None
+            ),
         }
 
         if item.allocation_type == "optimized":
-            optimized.append(record)
+            result["optimized_allocations"].append(record)
 
-        elif item.allocation_type == "baseline":
-            baseline.append(record)
+        elif item.allocation_type == "fcfs":
+            result["fcfs_allocations"].append(record)
+
+        elif item.allocation_type == "equal_share":
+            result["equal_share_allocations"].append(record)
 
     return {
         "schedule_run_id": run_id,
         "total_allocations": len(allocations),
-        "optimized_allocations": optimized,
-        "baseline_allocations": baseline,
+        **result,
     }

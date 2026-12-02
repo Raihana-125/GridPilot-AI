@@ -3,12 +3,12 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 import pandas as pd
 
-from model_engine.demand_forecaster import DemandForecaster
-from model_engine.input_validator import InputValidator
-from model_engine.evaluation_metrics import EvaluationMetrics
-from api_contract import APIContractSerializer
-from model_engine.optimization_engine import run_ev_optimization
-from model_engine.baselines import BaselineScheduler
+from .demand_forecaster import DemandForecaster
+from .input_validator import InputValidator
+from .evaluation_metrics import EvaluationMetrics
+from .api_contract import APIContractSerializer
+from .optimization_engine import run_ev_optimization
+from .baselines import BaselineScheduler
 
 
 def load_ev_dataset(csv_path: Path) -> pd.DataFrame:
@@ -25,6 +25,7 @@ def run_pipeline(
     df: Optional[pd.DataFrame] = None,
     csv_path: Optional[str | Path] = None,
     site_power_limit_kw: float = 10000.0,
+    slot_hours: float = 1.0,
     forecast_model: str = "SimpleMovingAverage",
     forecast_horizon: int = 24,
     peak_rate: float = 0.28,
@@ -33,6 +34,7 @@ def run_pipeline(
     json_filename: str = "api_response_contract.json",
     csv_output_filename: str = "optimized_charging_schedule.csv",
 ) -> Tuple[Dict[str, Any], pd.DataFrame]:
+    
     """
     Execute the GridPilot-AI pipeline using a DataFrame provided by the backend
     service layer (or an optional csv_path). Returns (payload_dict, optimized_df).
@@ -66,11 +68,26 @@ def run_pipeline(
     forecast_results = forecaster.forecast_demand(df)
 
     # ৩. Optimization run (optimization_engine)
-    optimized_df, cost_metrics = run_ev_optimization(df, site_power_limit_kw)
+    optimized_df, cost_metrics = run_ev_optimization(
+    df=df,
+    site_power_limit_kw=site_power_limit_kw,
+    slot_hours=slot_hours,
+    peak_rate=peak_rate,
+    off_peak_rate=off_peak_rate,
+    )
 
     # ৪. Baseline Schedulers (FCFS & Equal-Share)
-    fcfs_df = BaselineScheduler.run_fcfs(df, site_power_limit_kw)
-    equal_share_df = BaselineScheduler.run_equal_share(df, site_power_limit_kw)
+    fcfs_df = BaselineScheduler.run_fcfs(
+    df,
+    site_power_limit_kw=site_power_limit_kw,
+    slot_hours=slot_hours,
+    )
+
+    equal_share_df = BaselineScheduler.run_equal_share(
+    df,
+    site_power_limit_kw=site_power_limit_kw,
+    slot_hours=slot_hours,
+    )
 
     # ৫. Evaluation Metrics (EvaluationMetrics)
     metrics_evaluator = EvaluationMetrics()
