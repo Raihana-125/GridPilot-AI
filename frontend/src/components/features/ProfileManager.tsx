@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 type UserProfile = {
@@ -38,6 +38,7 @@ export default function ProfileManager() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(true);
+  const [retryCount, setRetryCount] = useState(0);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [profileSuccess, setProfileSuccess] = useState("");
@@ -49,48 +50,57 @@ export default function ProfileManager() {
   const [passwordError, setPasswordError] = useState("");
   const [passwordSuccess, setPasswordSuccess] = useState("");
 
-  const loadProfile = useCallback(async () => {
-    setLoading(true);
-    setProfileError("");
-
-    try {
-      const response = await fetch("/api/auth/me", {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      const data: unknown = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        throw new Error(
-          getErrorMessage(data, "Unable to load your profile. Please sign in.")
-        );
-      }
-
-      const user = data as UserProfile;
-      if (
-        typeof user?.id !== "number" ||
-        typeof user?.username !== "string" ||
-        typeof user?.email !== "string"
-      ) {
-        throw new Error("The backend returned an invalid profile.");
-      }
-
-      setProfile(user);
-      setUsername(user.username);
-      setEmail(user.email);
-    } catch (error) {
-      setProfileError(
-        error instanceof Error ? error.message : "Unable to load your profile."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    void loadProfile();
-  }, [loadProfile]);
+    let active = true;
+
+    fetch("/api/auth/me", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        const data: unknown = await response.json().catch(() => null);
+
+        if (!response.ok) {
+          throw new Error(
+            getErrorMessage(data, "Unable to load your profile. Please sign in.")
+          );
+        }
+
+        const user = data as UserProfile;
+
+        if (
+          typeof user?.id !== "number" ||
+          typeof user?.username !== "string" ||
+          typeof user?.email !== "string"
+        ) {
+          throw new Error("The backend returned an invalid profile.");
+        }
+
+        return user;
+      })
+      .then((user) => {
+        if (!active) return;
+
+        setProfile(user);
+        setUsername(user.username);
+        setEmail(user.email);
+      })
+      .catch((error) => {
+        if (!active) return;
+
+        setProfileError(
+          error instanceof Error ? error.message : "Unable to load your profile."
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [retryCount]);
 
   async function handleProfileUpdate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -217,7 +227,7 @@ export default function ProfileManager() {
           <p className="mt-2 text-xs leading-5 text-slate-400">
             {profileError || "Sign in and connect the backend to view or update real account information."}
           </p>
-          <button type="button" onClick={() => void loadProfile()} className={`${buttonClass} mt-4`}>
+          <button type="button" onClick={() => { setLoading(true); setProfileError(""); setRetryCount((count) => count + 1); } } className={`${buttonClass} mt-4`}>
             Retry Connection
           </button>
         </div>

@@ -57,9 +57,6 @@ type TariffForm = {
   is_active: boolean;
 };
 
-const SITE_KEY = "gridpilot-site-configurations-preview";
-const TARIFF_KEY = "gridpilot-electricity-tariffs-preview";
-const PROJECT_KEY = "gridpilot-projects-preview";
 
 const emptySite: SiteForm = {
   site_name: "",
@@ -89,14 +86,100 @@ const inputClass =
 const labelClass =
   "mb-2 block text-xs font-semibold text-slate-300";
 
-function readArray<T>(key: string): T[] {
-  try {
-    const value = localStorage.getItem(key);
-    const parsed = value ? JSON.parse(value) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+async function apiRequest<T>(
+  url: string,
+  init: RequestInit = {}
+): Promise<T> {
+  const headers = new Headers(init.headers);
+
+  if (init.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
   }
+
+  const response = await fetch(url, {
+    ...init,
+    headers,
+    cache: "no-store",
+  });
+
+  const data =
+    response.status === 204
+      ? null
+      : await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const detail = data?.detail;
+
+    const message = Array.isArray(detail)
+      ? detail.map((item: { msg?: string }) => item.msg ?? "Validation error").join("; ")
+      : typeof detail === "string"
+        ? detail
+        : `Request failed with status ${response.status}.`;
+
+    throw new Error(message);
+  }
+
+  return data as T;
+}
+
+function normalizeSite(value: unknown): SiteConfiguration {
+  const item = value as Record<string, unknown>;
+
+  return {
+    site_configuration_id: Number(item.site_configuration_id),
+    project_id: Number(item.project_id),
+    site_name: String(item.site_name),
+    max_site_power_kw: Number(item.max_site_power_kw),
+    max_grid_import_kw:
+      item.max_grid_import_kw == null
+        ? null
+        : Number(item.max_grid_import_kw),
+    time_slot_minutes: Number(item.time_slot_minutes),
+    timezone: String(item.timezone),
+    is_active: Boolean(item.is_active),
+    description:
+      item.description == null ? null : String(item.description),
+  };
+}
+
+function normalizeTariff(value: unknown): ElectricityTariff {
+  const item = value as Record<string, unknown>;
+
+  return {
+    tariff_id: Number(item.tariff_id),
+    project_id: Number(item.project_id),
+    tariff_name: String(item.tariff_name),
+    start_time: String(item.start_time).slice(0, 5),
+    end_time: String(item.end_time).slice(0, 5),
+    rate_per_kwh: Number(item.rate_per_kwh),
+    currency: String(item.currency),
+    day_type: String(item.day_type),
+    valid_from:
+      item.valid_from == null ? null : String(item.valid_from),
+    valid_until:
+      item.valid_until == null ? null : String(item.valid_until),
+    is_active: Boolean(item.is_active),
+  };
+}
+
+async function fetchProjectResources(projectId: string) {
+  const [siteData, tariffData] = await Promise.all([
+    apiRequest<unknown[]>(
+      `/api/projects/${projectId}/site-configurations`
+    ),
+    apiRequest<unknown[]>(
+      `/api/projects/${projectId}/tariffs`
+    ),
+  ]);
+
+  if (!Array.isArray(siteData) || !Array.isArray(tariffData)) {
+    throw new Error("Invalid configuration data received from backend.");
+  }
+
+  return {
+    sites: siteData.map(normalizeSite),
+    tariffs: tariffData.map(normalizeTariff),
+  };
 }
 
 export default function SiteConfigurationPage() {
@@ -118,29 +201,75 @@ export default function SiteConfigurationPage() {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    const savedProjects = readArray<Project>(PROJECT_KEY);
+    let active = true;
 
-    setProjects(savedProjects);
-    setSites(readArray<SiteConfiguration>(SITE_KEY));
-    setTariffs(readArray<ElectricityTariff>(TARIFF_KEY));
+    async function loadProjects() {
+      try {
+        const data = await apiRequest<Project[]>("/api/projects");
 
-    if (savedProjects.length > 0) {
-      setSelectedProjectId(String(savedProjects[0].project_id));
+        if (!Array.isArray(data)) {
+          throw new Error("Invalid project list received.");
+        }
+
+        if (!active) return;
+
+        setProjects(data);
+
+        setSelectedProjectId((current) => {
+          if (data.some((project) =>
+            String(project.project_id) === current
+          )) {
+            return current;
+          }
+
+          return data.length
+            ? String(data[0].project_id)
+            : "";
+        });
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Unable to load projects."
+          );
+        }
+      } finally {
+        if (active) setLoaded(true);
+      }
     }
 
-    setLoaded(true);
+    void loadProjects();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !selectedProjectId) return;
 
-    try {
-      localStorage.setItem(SITE_KEY, JSON.stringify(sites));
-      localStorage.setItem(TARIFF_KEY, JSON.stringify(tariffs));
-    } catch {
-      setError("Unable to save data in browser storage.");
-    }
-  }, [sites, tariffs, loaded]);
+    let active = true;
+
+    fetchProjectResources(selectedProjectId)
+      .then((data) => {
+        if (!active) return;
+        setSites(data.sites);
+        setTariffs(data.tariffs);
+        setError("");
+      })
+      .catch((err) => {
+        if (!active) return;
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load project configurations."
+        );
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [loaded, selectedProjectId]);
 
   const selectedProject = useMemo(
     () => projects.find(
@@ -163,6 +292,14 @@ export default function SiteConfigurationPage() {
     [tariffs, selectedProjectId]
   );
 
+  async function refreshResources() {
+    if (!selectedProjectId) return;
+
+    const data = await fetchProjectResources(selectedProjectId);
+    setSites(data.sites);
+    setTariffs(data.tariffs);
+  }
+
   function resetSiteForm() {
     setSiteForm(emptySite);
     setEditingSiteId(null);
@@ -175,7 +312,7 @@ export default function SiteConfigurationPage() {
     setError("");
   }
 
-  function handleSiteSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleSiteSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
     setNotice("");
@@ -191,79 +328,119 @@ export default function SiteConfigurationPage() {
       : null;
     const slot = Number(siteForm.time_slot_minutes);
 
-    if (!siteForm.site_name.trim() || !Number.isFinite(power) || power <= 0) {
+    if (
+      siteForm.site_name.trim().length < 2 ||
+      !Number.isFinite(power) ||
+      power <= 0
+    ) {
       setError("Enter a valid site name and maximum site power.");
       return;
     }
 
-    if (gridPower !== null && (!Number.isFinite(gridPower) || gridPower <= 0)) {
+    if (
+      gridPower !== null &&
+      (!Number.isFinite(gridPower) || gridPower <= 0)
+    ) {
       setError("Maximum grid import must be a positive number.");
       return;
     }
 
-    if (!Number.isInteger(slot) || slot <= 0) {
-      setError("Time slot must be a positive whole number.");
+    if (!Number.isInteger(slot) || slot <= 0 || slot > 1440) {
+      setError("Time slot must be between 1 and 1440 minutes.");
       return;
     }
 
-    const record: SiteConfiguration = {
-      site_configuration_id: editingSiteId ?? Date.now(),
-      project_id: Number(selectedProjectId),
+    const payload = {
       site_name: siteForm.site_name.trim(),
       max_site_power_kw: power,
       max_grid_import_kw: gridPower,
       time_slot_minutes: slot,
       timezone: siteForm.timezone.trim() || "UTC",
-      is_active: siteForm.is_active,
       description: siteForm.description.trim() || null,
+      is_active: siteForm.is_active,
     };
 
-    if (editingSiteId !== null) {
-      setSites((current) =>
-        current.map((item) =>
-          item.site_configuration_id === editingSiteId ? record : item
-        )
-      );
-      setNotice("Site configuration updated.");
-    } else {
-      setSites((current) => [record, ...current]);
-      setNotice("Site configuration created.");
-    }
+    const projectId = selectedProjectId;
+    const editingId = editingSiteId;
 
-    resetSiteForm();
+    try {
+      await apiRequest(
+        editingId !== null
+          ? `/api/projects/${projectId}/site-configurations/${editingId}`
+          : `/api/projects/${projectId}/site-configurations`,
+        {
+          method: editingId !== null ? "PATCH" : "POST",
+          body: JSON.stringify(payload),
+        }
+      );
+
+      resetSiteForm();
+
+      try {
+        await refreshResources();
+      } catch {
+        setError("Saved successfully, but refreshing the list failed.");
+      }
+
+      setNotice(
+        editingId !== null
+          ? "Site configuration updated."
+          : "Site configuration created."
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to save site configuration."
+      );
+    }
   }
 
   function editSite(item: SiteConfiguration) {
     setSelectedProjectId(String(item.project_id));
+
     setSiteForm({
       site_name: item.site_name,
       max_site_power_kw: String(item.max_site_power_kw),
-      max_grid_import_kw: item.max_grid_import_kw === null
-        ? ""
-        : String(item.max_grid_import_kw),
+      max_grid_import_kw:
+        item.max_grid_import_kw === null
+          ? ""
+          : String(item.max_grid_import_kw),
       time_slot_minutes: String(item.time_slot_minutes),
       timezone: item.timezone,
       description: item.description ?? "",
       is_active: item.is_active,
     });
+
     setEditingSiteId(item.site_configuration_id);
     setError("");
     setNotice("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function deleteSite(id: number) {
+  async function deleteSite(id: number) {
     if (!window.confirm("Delete this site configuration?")) return;
+    if (!selectedProjectId) return;
 
-    setSites((current) =>
-      current.filter((item) => item.site_configuration_id !== id)
-    );
+    setError("");
+    setNotice("");
 
-    if (editingSiteId === id) resetSiteForm();
-    setNotice("Site configuration deleted.");
+    try {
+      await apiRequest(
+        `/api/projects/${selectedProjectId}/site-configurations/${id}`,
+        { method: "DELETE" }
+      );
+
+      if (editingSiteId === id) resetSiteForm();
+
+      await refreshResources();
+      setNotice("Site configuration deleted.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to delete site configuration."
+      );
+    }
   }
 
-  function handleTariffSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleTariffSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
     setNotice("");
@@ -274,9 +451,19 @@ export default function SiteConfigurationPage() {
     }
 
     const rate = Number(tariffForm.rate_per_kwh);
+    const currency = tariffForm.currency.trim().toUpperCase();
 
-    if (!tariffForm.tariff_name.trim() || !Number.isFinite(rate) || rate < 0) {
+    if (
+      tariffForm.tariff_name.trim().length < 2 ||
+      !Number.isFinite(rate) ||
+      rate < 0
+    ) {
       setError("Enter a valid tariff name and rate.");
+      return;
+    }
+
+    if (currency.length !== 3) {
+      setError("Currency must contain exactly 3 letters.");
       return;
     }
 
@@ -289,37 +476,55 @@ export default function SiteConfigurationPage() {
       return;
     }
 
-    const record: ElectricityTariff = {
-      tariff_id: editingTariffId ?? Date.now(),
-      project_id: Number(selectedProjectId),
+    const payload = {
       tariff_name: tariffForm.tariff_name.trim(),
       start_time: tariffForm.start_time,
       end_time: tariffForm.end_time,
       rate_per_kwh: rate,
-      currency: tariffForm.currency.trim().toUpperCase().slice(0, 3),
+      currency,
       day_type: tariffForm.day_type,
       valid_from: tariffForm.valid_from || null,
       valid_until: tariffForm.valid_until || null,
       is_active: tariffForm.is_active,
     };
 
-    if (editingTariffId !== null) {
-      setTariffs((current) =>
-        current.map((item) =>
-          item.tariff_id === editingTariffId ? record : item
-        )
-      );
-      setNotice("Electricity tariff updated.");
-    } else {
-      setTariffs((current) => [record, ...current]);
-      setNotice("Electricity tariff created.");
-    }
+    const projectId = selectedProjectId;
+    const editingId = editingTariffId;
 
-    resetTariffForm();
+    try {
+      await apiRequest(
+        editingId !== null
+          ? `/api/projects/${projectId}/tariffs/${editingId}`
+          : `/api/projects/${projectId}/tariffs`,
+        {
+          method: editingId !== null ? "PATCH" : "POST",
+          body: JSON.stringify(payload),
+        }
+      );
+
+      resetTariffForm();
+
+      try {
+        await refreshResources();
+      } catch {
+        setError("Saved successfully, but refreshing the list failed.");
+      }
+
+      setNotice(
+        editingId !== null
+          ? "Electricity tariff updated."
+          : "Electricity tariff created."
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to save electricity tariff."
+      );
+    }
   }
 
   function editTariff(item: ElectricityTariff) {
     setSelectedProjectId(String(item.project_id));
+
     setTariffForm({
       tariff_name: item.tariff_name,
       start_time: item.start_time,
@@ -331,6 +536,7 @@ export default function SiteConfigurationPage() {
       valid_until: item.valid_until ?? "",
       is_active: item.is_active,
     });
+
     setEditingTariffId(item.tariff_id);
     setActiveTab("tariff");
     setError("");
@@ -338,15 +544,28 @@ export default function SiteConfigurationPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function deleteTariff(id: number) {
+  async function deleteTariff(id: number) {
     if (!window.confirm("Delete this electricity tariff?")) return;
+    if (!selectedProjectId) return;
 
-    setTariffs((current) =>
-      current.filter((item) => item.tariff_id !== id)
-    );
+    setError("");
+    setNotice("");
 
-    if (editingTariffId === id) resetTariffForm();
-    setNotice("Electricity tariff deleted.");
+    try {
+      await apiRequest(
+        `/api/projects/${selectedProjectId}/tariffs/${id}`,
+        { method: "DELETE" }
+      );
+
+      if (editingTariffId === id) resetTariffForm();
+
+      await refreshResources();
+      setNotice("Electricity tariff deleted.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to delete electricity tariff."
+      );
+    }
   }
 
   if (!loaded) {
