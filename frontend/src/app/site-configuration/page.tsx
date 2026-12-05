@@ -353,10 +353,14 @@ export default function SiteConfigurationPage() {
     const payload = {
       site_name: siteForm.site_name.trim(),
       max_site_power_kw: power,
-      max_grid_import_kw: gridPower,
+      ...(gridPower !== null
+        ? { max_grid_import_kw: gridPower }
+        : {}),
       time_slot_minutes: slot,
       timezone: siteForm.timezone.trim() || "UTC",
-      description: siteForm.description.trim() || null,
+      ...(siteForm.description.trim()
+        ? { description: siteForm.description.trim() }
+        : {}),
       is_active: siteForm.is_active,
     };
 
@@ -1111,7 +1115,7 @@ export default function SiteConfigurationPage() {
       )}
 
       <p className="mt-8 text-center text-[11px] text-slate-600">
-        Frontend Preview Mode · Data stored locally in this browser.
+        Live Backend Mode · Data managed by GridPilot API.
       </p>
     </main>
   );
