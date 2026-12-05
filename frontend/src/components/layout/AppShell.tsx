@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import Sidebar from "./Sidebar";
 
-const PREVIEW_MODE = true;
+const PREVIEW_MODE = false;
 
 const pageTitles: Record<string, string> = {
   dashboard: "Dashboard",
@@ -13,6 +13,7 @@ const pageTitles: Record<string, string> = {
   profile: "Profile & Security",
   "ev-sessions": "EV Sessions",
   "site-configuration": "Site Configuration",
+  optimization: "Forecasting & Optimization",
 };
 
 type AuthUser = {

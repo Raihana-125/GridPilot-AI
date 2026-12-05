@@ -15,6 +15,7 @@ const navigation = [
   { label: "Profile & Security", href: "/profile", icon: "profile" },
   { label: "EV Sessions", href: "/ev-sessions", icon: "car" },
   { label: "Site Configuration", href: "/site-configuration", icon: "settings" },
+  { label: "Forecast & Optimization", href: "/optimization", icon: "optimization" },
 ];
 
 function NavIcon({ name }: { name: string }) {
@@ -74,6 +75,16 @@ function NavIcon({ name }: { name: string }) {
         <path d="M3 11h18v7H3z" />
         <circle cx="7" cy="18" r="1.5" />
         <circle cx="17" cy="18" r="1.5" />
+      </svg>
+    );
+  }
+
+  if (name === "optimization") {
+    return (
+      <svg {...common}>
+        <path d="M4 19V5M4 19h16" />
+        <path d="m7 15 4-4 3 2 5-7" />
+        <path d="M16 6h3v3" />
       </svg>
     );
   }
@@ -178,7 +189,7 @@ export default function Sidebar({
           </div>
 
           <p className="mt-2 text-[11px] leading-5 text-slate-500">
-            Authentication and EV Session management.
+            Projects, EV sessions, forecasting and charging optimization.
           </p>
         </div>
 
