@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import AggregateLoadChart from "@/components/features/AggregateLoadChart";
 
 type Project = {
   project_id: number;
@@ -80,6 +81,20 @@ type RunStatus = {
   error_message?: string | null;
 };
 
+type RunInputSnapshot = {
+  site_configuration_id?: number | null;
+  site_power_limit_kw?: number | string | null;
+  slot_hours?: number | string | null;
+  peak_rate?: number | string | null;
+  off_peak_rate?: number | string | null;
+  session_count?: number | null;
+};
+
+type ScheduleRunDetails = ScheduleRun & {
+  input_snapshot?: RunInputSnapshot | null;
+  result_summary?: Record<string, unknown> | null;
+};
+
 type AllocationTab = "optimized" | "fcfs" | "equal_share";
 
 const inputClass =
@@ -149,7 +164,10 @@ function formatNumber(value: unknown, digits = 2): string {
 
 function formatDate(value?: string | null): string {
   if (!value) return "—";
-  const date = new Date(value);
+  // Allocation timestamps are stored as UTC-naive values by the backend.
+  // Treat timestamps without an explicit offset as UTC to avoid local-time drift.
+  const hasTimezone = value.includes("T") && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  const date = new Date(hasTimezone ? value : `${value}Z`);
   return Number.isNaN(date.getTime())
     ? "—"
     : date.toLocaleString(undefined, {
@@ -173,6 +191,8 @@ function statusClass(status?: string): string {
 
 function ForecastChart({ forecast }: { forecast: ForecastData | null }) {
   const values = forecast?.forecasted_demand_kw ?? [];
+  const baselineValues = forecast?.baseline_forecast_kw ?? [];
+  const chartValues = [...values, ...baselineValues];
 
   if (!values.length) {
     return (
@@ -188,18 +208,20 @@ function ForecastChart({ forecast }: { forecast: ForecastData | null }) {
   const right = 18;
   const top = 18;
   const bottom = 34;
-  const min = Math.min(0, ...values);
-  const max = Math.max(1, ...values);
+  const min = Math.min(0, ...chartValues);
+  const max = Math.max(1, ...chartValues);
   const range = max - min || 1;
   const chartWidth = width - left - right;
   const chartHeight = height - top - bottom;
-  const points = values
+  const makePoints = (series: number[]) => series
     .map((value, index) => {
-      const x = left + (values.length === 1 ? chartWidth / 2 : (index / (values.length - 1)) * chartWidth);
+      const x = left + (series.length === 1 ? chartWidth / 2 : (index / (series.length - 1)) * chartWidth);
       const y = top + ((max - value) / range) * chartHeight;
       return `${x},${y}`;
     })
     .join(" ");
+  const points = makePoints(values);
+  const baselinePoints = baselineValues.length ? makePoints(baselineValues) : "";
 
   return (
     <div className="rounded-xl border border-white/[0.07] bg-[#0B110E] p-3 sm:p-4">
@@ -239,6 +261,17 @@ function ForecastChart({ forecast }: { forecast: ForecastData | null }) {
             </g>
           );
         })}
+        {baselinePoints ? (
+          <polyline
+            points={baselinePoints}
+            fill="none"
+            stroke="#60A5FA"
+            strokeWidth="2.5"
+            strokeDasharray="7 5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
         <polyline
           points={points}
           fill="none"
@@ -269,6 +302,10 @@ function ForecastChart({ forecast }: { forecast: ForecastData | null }) {
         </text>
       </svg>
       <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-slate-400">
+        <span className="inline-flex items-center gap-2"><span className="h-0.5 w-5 bg-emerald-400" /> Selected forecast</span>
+        {baselineValues.length ? (
+          <span className="inline-flex items-center gap-2"><span className="h-0.5 w-5 border-t-2 border-dashed border-blue-400" /> Historical baseline</span>
+        ) : null}
         <span>Minimum: {formatNumber(Math.min(...values))} kW</span>
         <span>Maximum: {formatNumber(Math.max(...values))} kW</span>
         <span>Average: {formatNumber(values.reduce((sum, value) => sum + value, 0) / values.length)} kW</span>
@@ -316,7 +353,9 @@ export default function OptimizationPage() {
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [comparison, setComparison] = useState<ComparisonResponse | null>(null);
   const [runStatus, setRunStatus] = useState<RunStatus | null>(null);
+  const [runDetails, setRunDetails] = useState<ScheduleRunDetails | null>(null);
   const [resultsLoading, setResultsLoading] = useState(false);
+  const [resultsRefreshKey, setResultsRefreshKey] = useState(0);
   const [resultsWarning, setResultsWarning] = useState("");
 
   const [forecastModel, setForecastModel] = useState("RandomForest");
@@ -418,16 +457,23 @@ export default function OptimizationPage() {
     const base = `/api/projects/${selectedProjectId}/algorithm/schedule-runs/${selectedRunId}`;
 
     async function loadResults() {
+      // Defer state updates until after the effect has completed its synchronous phase.
       await Promise.resolve();
       if (!active) return;
+
       setResultsLoading(true);
       setResultsWarning("");
+      setRunStatus(null);
+      setRunDetails(null);
+      setAllocations(null);
+      setEvaluation(null);
+      setComparison(null);
       const results = await Promise.allSettled([
         apiRequest<RunStatus>(`${base}/status`),
         apiRequest<AllocationResponse>(`${base}/allocations`),
         apiRequest<Evaluation>(`${base}/evaluation`),
         apiRequest<ComparisonResponse>(`${base}/comparison`),
-        apiRequest<Record<string, unknown>>(`/api/projects/${selectedProjectId}/algorithm/forecast/${selectedRunId}`),
+        apiRequest<ScheduleRunDetails>(base),
       ]);
 
       if (!active) return;
@@ -437,21 +483,53 @@ export default function OptimizationPage() {
       if (results[2].status === "fulfilled") setEvaluation(results[2].value);
       if (results[3].status === "fulfilled") setComparison(results[3].value);
 
+      // Optimization-only runs intentionally have no saved forecast. Check the
+      // run summary first so the UI does not request a forecast that cannot exist.
       if (results[4].status === "fulfilled") {
-        const record = results[4].value;
-        const values = Array.isArray(record.forecasted_demand_kw)
-          ? record.forecasted_demand_kw.map(Number).filter(Number.isFinite)
-          : [];
-        if (values.length) {
-          setForecast({
-            model_name: String(record.model_name ?? "Forecast"),
-            forecast_horizon: Number(record.forecast_horizon ?? values.length),
-            forecasted_demand_kw: values,
-            mae: numberValue(record.mae),
-            rmse: numberValue(record.rmse),
-            generated_at: typeof record.generated_at === "string" ? record.generated_at : null,
-          });
+        const details = results[4].value;
+        setRunDetails(details);
+        const summary = details.result_summary;
+        const hasForecastResult = Boolean(
+          summary &&
+          (summary.forecast !== null && summary.forecast !== undefined ||
+            typeof summary.forecast_model === "string"),
+        );
+
+        if (hasForecastResult) {
+          const forecastResult = await Promise.allSettled([
+            apiRequest<Record<string, unknown>>(
+              `/api/projects/${selectedProjectId}/algorithm/forecast/${selectedRunId}`,
+            ),
+          ]);
+
+          if (!active) return;
+
+          if (forecastResult[0].status === "fulfilled") {
+            const record = forecastResult[0].value;
+            const values = Array.isArray(record.forecasted_demand_kw)
+              ? record.forecasted_demand_kw.map(Number).filter(Number.isFinite)
+              : [];
+            if (values.length) {
+              setForecast({
+                model_name: String(record.model_name ?? "Forecast"),
+                forecast_horizon: Number(record.forecast_horizon ?? values.length),
+                forecasted_demand_kw: values,
+                mae: numberValue(record.mae),
+                rmse: numberValue(record.rmse),
+                generated_at: typeof record.generated_at === "string" ? record.generated_at : null,
+              });
+            } else {
+              setForecast(null);
+            }
+          } else {
+            setForecast(null);
+          }
+        } else {
+          setForecast(null);
         }
+      } else {
+        setRunDetails(null);
+        setForecast(null);
       }
 
       const optimizationSectionsMissing = [1, 2, 3].some(
@@ -478,12 +556,16 @@ export default function OptimizationPage() {
       setResultsLoading(false);
     }
 
-    void loadResults();
+    void loadResults().catch((loadError) => {
+      if (!active) return;
+      setResultsWarning(loadError instanceof Error ? loadError.message : "Unable to load saved run results.");
+      setResultsLoading(false);
+    });
 
     return () => {
       active = false;
     };
-  }, [selectedProjectId, selectedRunId]);
+  }, [selectedProjectId, selectedRunId, resultsRefreshKey]);
 
   async function generateForecast() {
     if (!selectedProjectId) {
@@ -531,6 +613,8 @@ export default function OptimizationPage() {
       });
 
       setNotice(`Forecast generated successfully. Forecast run #${data.schedule_run_id}.`);
+      setSelectedRunId(String(data.schedule_run_id));
+      setResultsLoading(true);
       setRunsLoading(true);
       setRunRefreshKey((value) => value + 1);
     } catch (requestError) {
@@ -656,13 +740,70 @@ export default function OptimizationPage() {
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      window.URL.revokeObjectURL(objectUrl);
+      window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
       setNotice("Optimized schedule CSV downloaded.");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to export schedule.");
     } finally {
       setExportBusy(false);
     }
+  }
+
+  function exportEvaluationSummary() {
+    if (!selectedRunId) return;
+
+    const rows: Array<[string, string, string, string]> = [
+      ["section", "metric", "value", "unit"],
+      ["run", "schedule_run_id", selectedRunId, ""],
+      ["run", "run_name", selectedRun?.run_name ?? "", ""],
+    ];
+
+    const snapshot = runDetails?.input_snapshot;
+    if (snapshot) {
+      rows.push(
+        ["configuration", "site_configuration_id", String(snapshot.site_configuration_id ?? ""), ""],
+        ["configuration", "site_power_limit_kw", String(snapshot.site_power_limit_kw ?? ""), "kW"],
+        ["configuration", "slot_hours", String(snapshot.slot_hours ?? ""), "hours"],
+        ["configuration", "session_count", String(snapshot.session_count ?? ""), "sessions"],
+        ["configuration", "peak_rate", String(snapshot.peak_rate ?? ""), "per kWh"],
+        ["configuration", "off_peak_rate", String(snapshot.off_peak_rate ?? ""), "per kWh"],
+      );
+    }
+
+    const rawComparison = comparison?.comparison ?? {};
+    for (const [strategy, metrics] of Object.entries(rawComparison)) {
+      if (!metrics || typeof metrics !== "object") continue;
+      for (const [metric, value] of Object.entries(metrics as Record<string, unknown>)) {
+        if (value !== null && value !== undefined && typeof value !== "object") {
+          rows.push([strategy, metric, String(value), ""]);
+        }
+      }
+    }
+
+    if (evaluation) {
+      for (const [metric, value] of Object.entries(evaluation)) {
+        if (value !== null && value !== undefined && typeof value !== "object") {
+          rows.push(["evaluation", metric, String(value), ""]);
+        }
+      }
+    }
+
+    const escapeCell = (value: string) => {
+      const safe = /^[=+@\-]/.test(value) ? `'${value}` : value;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const csv = rows.map((row) => row.map(escapeCell).join(",")).join("\r\n");
+    const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" });
+    const objectUrl = window.URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = `gridpilot-evaluation-run-${selectedRunId}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
+    setNotice("Evaluation summary CSV downloaded.");
+    setError("");
   }
 
   const comparisonRows = useMemo(() => {
@@ -730,6 +871,7 @@ export default function OptimizationPage() {
                 setEvaluation(null);
                 setComparison(null);
                 setRunStatus(null);
+                setRunDetails(null);
                 setResultsWarning("");
                 setResultsLoading(false);
                 setRunsLoading(true);
@@ -996,11 +1138,27 @@ export default function OptimizationPage() {
                 </span>
                 <button
                   type="button"
+                  onClick={() => setResultsRefreshKey((value) => value + 1)}
+                  disabled={resultsLoading}
+                  className={buttonSecondary}
+                >
+                  {resultsLoading ? "Refreshing..." : "Refresh Results"}
+                </button>
+                <button
+                  type="button"
                   onClick={() => void exportSchedule()}
                   disabled={exportBusy || runStatus?.status !== "completed"}
                   className={buttonSecondary}
                 >
                   {exportBusy ? "Preparing CSV..." : "Export Optimized CSV"}
+                </button>
+                <button
+                  type="button"
+                  onClick={exportEvaluationSummary}
+                  disabled={resultsLoading || runStatus?.status !== "completed"}
+                  className={buttonSecondary}
+                >
+                  Export Evaluation CSV
                 </button>
               </div>
             </div>
@@ -1021,7 +1179,7 @@ export default function OptimizationPage() {
 
             {evaluation ? (
               <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-                <MetricCard label="Estimated Cost" value={selectedRun?.estimated_cost_usd} unit="USD" />
+                <MetricCard label="Estimated Cost" value={runDetails?.estimated_cost_usd ?? selectedRun?.estimated_cost_usd} unit="USD" />
                 <MetricCard label="Baseline Peak Load" value={evaluation.baseline_peak_load_kw} unit="kW" />
                 <MetricCard label="Optimized Peak Load" value={evaluation.optimized_peak_load_kw} unit="kW" />
                 <MetricCard label="Average Waiting Time" value={evaluation.average_waiting_time_hrs} unit="hrs" />
@@ -1034,6 +1192,28 @@ export default function OptimizationPage() {
               </div>
             ) : null}
           </section>
+
+          {runDetails?.input_snapshot ? (
+            <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <h2 className="text-base font-semibold text-white">Run Configuration Snapshot</h2>
+                  <p className="mt-1 text-xs text-slate-500">The exact configuration values recorded when this schedule was executed.</p>
+                </div>
+                <span className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Site config #{runDetails.input_snapshot.site_configuration_id ?? "—"}
+                </span>
+              </div>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <MetricCard label="Site Power Limit" value={runDetails.input_snapshot.site_power_limit_kw} unit="kW" />
+                <MetricCard label="Scheduling Interval" value={runDetails.input_snapshot.slot_hours} unit="hours" />
+                <MetricCard label="EV Sessions" value={runDetails.input_snapshot.session_count} unit="sessions" />
+                <MetricCard label="Peak Rate Value" value={runDetails.input_snapshot.peak_rate} unit="per kWh" />
+                <MetricCard label="Off-Peak Rate Value" value={runDetails.input_snapshot.off_peak_rate} unit="per kWh" />
+                <MetricCard label="Total Optimized Power" value={runDetails.total_optimized_power_kw} unit="kW" />
+              </div>
+            </section>
+          ) : null}
 
           <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
             <div>
@@ -1137,6 +1317,12 @@ export default function OptimizationPage() {
               </p>
             )}
           </section>
+
+          <AggregateLoadChart
+            allocations={currentAllocations}
+            sitePowerLimit={runDetails?.input_snapshot?.site_power_limit_kw}
+            strategyLabel={allocationTab === "equal_share" ? "Equal Share" : allocationTab === "fcfs" ? "FCFS" : "Optimized"}
+          />
         </>
       ) : null}
 
