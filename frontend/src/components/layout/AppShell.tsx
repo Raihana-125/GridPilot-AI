@@ -228,6 +228,9 @@ export default function AppShell({
         <Sidebar
           mobileOpen={mobileOpen}
           onNavigate={() => setMobileOpen(false)}
+          username={user?.username || "GridPilot User"}
+          onLogout={handleLogout}
+          isLoggingOut={isLoggingOut}
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
@@ -266,7 +269,8 @@ export default function AppShell({
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            {pathname !== "/profile" && (
+              <div className="flex items-center gap-3">
 
               {PREVIEW_MODE ? (
                 <span className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-300">
@@ -298,7 +302,8 @@ export default function AppShell({
                 </>
               )}
 
-            </div>
+              </div>
+            )}
           </header>
 
           <main className="w-full flex-1 bg-[#0B0F0E] p-4 sm:p-6 lg:p-8">

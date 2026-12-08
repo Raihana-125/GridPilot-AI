@@ -94,6 +94,8 @@ export default function EVSessionManager() {
   const [projectId, setProjectId] = useState("");
 
   const [sessions, setSessions] = useState<EVSession[]>([]);
+  const [sessionModalOpen, setSessionModalOpen] = useState(false);
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
 
   const [arrivalTime, setArrivalTime] = useState("");
   const [departureTime, setDepartureTime] = useState("");
@@ -185,6 +187,12 @@ export default function EVSessionManager() {
     setMaxPower("");
     setCreateError("");
     setCreateMessage("");
+    setSessionModalOpen(false);
+  }
+
+  function handleOpenCreateSession() {
+    resetSessionForm();
+    setSessionModalOpen(true);
   }
 
   async function requestSessions(id: number) {
@@ -217,6 +225,7 @@ export default function EVSessionManager() {
     setLoadMessage("");
 
     resetSessionForm();
+    setCsvModalOpen(false);
 
     setCsvValidation(null);
     setValidatedFile(null);
@@ -382,8 +391,7 @@ export default function EVSessionManager() {
 
     setCreateError("");
     setCreateMessage("");
-
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setSessionModalOpen(true);
   }
 
   async function handleDeleteSession(session: EVSession) {
@@ -606,16 +614,40 @@ export default function EVSessionManager() {
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-6">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-[2px] text-emerald-400">
-          Pages / EV Sessions
-        </p>
-        <h1 className="mt-2 text-3xl font-bold text-white">
-          EV Session Management
-        </h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Create, manage, validate and import EV charging sessions.
-        </p>
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[2px] text-emerald-400">
+            Pages / EV Sessions
+          </p>
+          <h1 className="mt-2 text-3xl font-bold text-white">
+            EV Session Management
+          </h1>
+          <p className="mt-2 text-sm text-slate-400">
+            Create, manage, validate and import EV charging sessions.
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={handleOpenCreateSession}
+            disabled={!projectId || savingSession}
+            className={buttonClass}
+          >
+            <span className="mr-2 text-lg leading-none">＋</span>
+            Create EV Session
+          </button>
+          <button
+            type="button"
+            onClick={() => setCsvModalOpen(true)}
+            disabled={!projectId || importingCsv}
+            className={secondaryButtonClass}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="mr-2 inline-block h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 19h14" />
+            </svg>
+            Import CSV
+          </button>
+        </div>
       </div>
 
       <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-6">
@@ -683,19 +715,52 @@ export default function EVSessionManager() {
         )}
       </section>
 
-      <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-6">
-        <div className="mb-5">
-          <h2 className="text-lg font-semibold text-white">
-            {editingSessionId !== null ? "Edit EV Session" : "Create EV Session"}
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            {editingSessionId !== null
-              ? `Updating Session #${editingSessionId}`
-              : "Enter charging session information for the selected project."}
-          </p>
+      {sessionModalOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/70 px-4 py-8 backdrop-blur-[3px]"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !savingSession) {
+              resetSessionForm();
+            }
+          }}
+        >
+      <section role="dialog" aria-modal="true" aria-labelledby="ev-session-modal-title" className="my-auto max-h-[calc(100vh-64px)] w-full max-w-[620px] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#18211D] p-6 shadow-[0_30px_100px_rgba(0,0,0,0.65)]">
+        <div className="mb-5 flex items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
+          <div>
+            <h2 id="ev-session-modal-title" className="text-xl font-semibold text-white">
+              {editingSessionId !== null ? "Edit EV Session" : "Create EV Session"}
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              {editingSessionId !== null
+                ? `Updating Session #${editingSessionId}`
+                : "Enter charging session information for the selected project."}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={resetSessionForm}
+            disabled={savingSession}
+            aria-label="Close dialog"
+            className="rounded-lg p-2 text-slate-400 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-40"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
         </div>
 
         <form onSubmit={handleSaveSession} className="space-y-5">
+          <label className="block text-xs font-semibold text-slate-300">
+            Session ID
+            <input
+              type="text"
+              value={editingSessionId !== null ? String(editingSessionId) : ""}
+              placeholder="Assigned automatically after creation"
+              readOnly
+              className={`${inputClass} cursor-not-allowed text-slate-400`}
+            />
+          </label>
+
           <div className="grid gap-5 sm:grid-cols-2">
             <label className="block text-xs font-semibold text-slate-300">
               Arrival Time
@@ -746,6 +811,19 @@ export default function EVSessionManager() {
                 required
               />
             </label>
+
+            <label className="block text-xs font-semibold text-slate-300 sm:col-span-2">
+              Source
+              <select
+                value={sessions.find((item) => item.session_id === editingSessionId)?.source ?? "manual"}
+                disabled
+                className={`${inputClass} cursor-not-allowed text-slate-400`}
+              >
+                <option value="manual">Manual — assigned by the system</option>
+                <option value="csv">CSV import — assigned by the system</option>
+                <option value="api">API — assigned by the system</option>
+              </select>
+            </label>
           </div>
 
           {createError && (
@@ -760,7 +838,7 @@ export default function EVSessionManager() {
             </p>
           )}
 
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap justify-end gap-3 border-t border-white/[0.08] pt-4">
             <button
               type="submit"
               disabled={!projectId || savingSession}
@@ -780,12 +858,14 @@ export default function EVSessionManager() {
                 disabled={savingSession}
                 className={secondaryButtonClass}
               >
-                Cancel Edit
+                Cancel
               </button>
             )}
           </div>
         </form>
       </section>
+        </div>
+      )}
 
       <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-6">
         <div className="mb-5">
@@ -810,7 +890,7 @@ export default function EVSessionManager() {
         )}
 
         <div className="overflow-x-auto rounded-xl border border-white/[0.07]">
-          <table className="min-w-[1100px] w-full text-left text-xs">
+          <table className="min-w-[980px] w-full text-left text-xs">
             <thead className="bg-[#0D1310] text-slate-400">
               <tr>
                 <th className="px-4 py-3 font-semibold">Session ID</th>
@@ -825,7 +905,7 @@ export default function EVSessionManager() {
 
             <tbody className="divide-y divide-white/[0.06] text-slate-300">
               {sessions.map((session) => (
-                <tr key={session.session_id}>
+                <tr key={session.session_id} className="transition-colors hover:bg-white/[0.025]">
                   <td className="px-4 py-3 font-mono">
                     {session.session_id}
                   </td>
@@ -841,8 +921,10 @@ export default function EVSessionManager() {
                   <td className="px-4 py-3">
                     {session.max_charging_power_kw}
                   </td>
-                  <td className="px-4 py-3 uppercase">
-                    {session.source}
+                  <td className="px-4 py-3">
+                    <span className="inline-flex rounded-full border border-white/[0.09] bg-white/[0.035] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-300">
+                      {session.source === "csv" ? "CSV" : session.source === "api" ? "API" : "Manual"}
+                    </span>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex gap-2">
@@ -852,9 +934,12 @@ export default function EVSessionManager() {
                         disabled={
                           savingSession || deletingSessionId !== null
                         }
-                        className="rounded-lg border border-emerald-500/30 px-3 py-2 text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-50"
+                        aria-label={`Edit session ${session.session_id}`} title="Edit session" className="rounded-lg p-2 text-slate-400 transition hover:bg-emerald-500/10 hover:text-emerald-400 disabled:opacity-50"
                       >
-                        Edit
+                        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 20h9" />
+                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z" />
+                        </svg>
                       </button>
 
                       <button
@@ -864,11 +949,18 @@ export default function EVSessionManager() {
                           savingSession ||
                           deletingSessionId !== null
                         }
-                        className="rounded-lg border border-red-500/30 px-3 py-2 text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                        aria-label={`Delete session ${session.session_id}`} title="Delete session" className="rounded-lg p-2 text-slate-400 transition hover:bg-red-500/10 hover:text-red-400 disabled:opacity-50"
                       >
                         {deletingSessionId === session.session_id
                           ? "Deleting..."
-                          : "Delete"}
+                          : (
+                            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M3 6h18" />
+                              <path d="M8 6V4h8v2" />
+                              <path d="m19 6-1 14H6L5 6" />
+                              <path d="M10 11v5M14 11v5" />
+                            </svg>
+                          )}
                       </button>
                     </div>
                   </td>
@@ -892,14 +984,36 @@ export default function EVSessionManager() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-6">
-        <div className="mb-5">
-          <h2 className="text-lg font-semibold text-white">
-            Import EV Sessions CSV
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Validate your CSV file before importing it into PostgreSQL.
-          </p>
+      {csvModalOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/70 px-4 py-8 backdrop-blur-[3px]"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !importingCsv && !validatingCsv) {
+              setCsvModalOpen(false);
+            }
+          }}
+        >
+      <section role="dialog" aria-modal="true" aria-labelledby="csv-modal-title" className="my-auto max-h-[calc(100vh-64px)] w-full max-w-[680px] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#18211D] p-6 shadow-[0_30px_100px_rgba(0,0,0,0.65)]">
+        <div className="mb-5 flex items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
+          <div>
+            <h2 id="csv-modal-title" className="text-xl font-semibold text-white">
+              Import EV Sessions CSV
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Validate your CSV file before importing it into PostgreSQL.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCsvModalOpen(false)}
+            disabled={importingCsv || validatingCsv}
+            aria-label="Close CSV import dialog"
+            className="rounded-lg p-2 text-slate-400 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-40"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
         </div>
 
         <div className="mb-5 rounded-xl border border-white/[0.07] bg-[#0D1310] p-4">
@@ -915,7 +1029,7 @@ export default function EVSessionManager() {
           </p>
         </div>
 
-        <form onSubmit={handleCsvImport} className="space-y-4">
+        <form onSubmit={handleCsvImport} className="max-h-[calc(100vh-220px)] space-y-4 overflow-y-auto">
           <label className="block text-xs font-semibold text-slate-300">
             Choose CSV File
             <input
@@ -1007,7 +1121,7 @@ export default function EVSessionManager() {
             </div>
           )}
 
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap justify-end gap-3 border-t border-white/[0.08] pt-4">
             <button
               type="button"
               onClick={() => void handleCsvValidation()}
@@ -1027,6 +1141,8 @@ export default function EVSessionManager() {
           </div>
         </form>
       </section>
+        </div>
+      )}
     </div>
   );
 }

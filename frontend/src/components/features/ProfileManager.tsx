@@ -31,7 +31,7 @@ const inputClass =
   "mt-2 w-full rounded-xl border border-white/10 bg-[#0B110E] px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/10";
 
 const buttonClass =
-  "rounded-xl bg-emerald-500 px-5 py-3 text-sm font-bold text-[#06130D] transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex items-center justify-center rounded-xl bg-emerald-500 px-5 py-3 text-sm font-bold text-[#06130D] transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50";
 
 export default function ProfileManager() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -42,13 +42,6 @@ export default function ProfileManager() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [profileSuccess, setProfileSuccess] = useState("");
-
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [changingPassword, setChangingPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState("");
-  const [passwordSuccess, setPasswordSuccess] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -81,14 +74,12 @@ export default function ProfileManager() {
       })
       .then((user) => {
         if (!active) return;
-
         setProfile(user);
         setUsername(user.username);
         setEmail(user.email);
       })
       .catch((error) => {
         if (!active) return;
-
         setProfileError(
           error instanceof Error ? error.message : "Unable to load your profile."
         );
@@ -150,122 +141,97 @@ export default function ProfileManager() {
     }
   }
 
-  async function handlePasswordChange(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setPasswordError("");
-    setPasswordSuccess("");
-
-    if (!profile) {
-      setPasswordError("Sign in and connect the backend before changing your password.");
-      return;
-    }
-
-    if (newPassword.length < 8 || newPassword.length > 128) {
-      setPasswordError("New password must be between 8 and 128 characters.");
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError("New password and confirmation do not match.");
-      return;
-    }
-    if (currentPassword === newPassword) {
-      setPasswordError("New password must be different from the current password.");
-      return;
-    }
-
-    setChangingPassword(true);
-    try {
-      const response = await fetch("/api/auth/change-password", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
-        }),
-      });
-      const data: unknown = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        throw new Error(getErrorMessage(data, "Unable to change your password."));
-      }
-
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-      setPasswordSuccess("Password changed successfully.");
-    } catch (error) {
-      setPasswordError(
-        error instanceof Error ? error.message : "Unable to change your password."
-      );
-    } finally {
-      setChangingPassword(false);
-    }
-  }
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-[2px] text-emerald-400">
-          Pages / Profile
+    <div className="mx-auto w-full max-w-[870px] space-y-5">
+      <div className="pb-1">
+        <p className="text-xs font-bold uppercase tracking-[2px] text-emerald-400">
+          Page / Profile
         </p>
-        <h1 className="mt-2 text-3xl font-bold text-white">Profile & Security</h1>
-        <p className="mt-2 text-sm text-slate-400">
+        <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-[32px]">
+          Profile &amp; Security
+        </h1>
+        <p className="mt-2 text-sm leading-6 text-slate-400">
           View and update the account information stored by the GridPilot AI backend.
         </p>
       </div>
 
       {loading && (
-        <div className="rounded-2xl border border-white/10 bg-[#151C19] p-6 text-sm text-slate-400">
-          Loading profile...
-        </div>
+        <section className="rounded-2xl border border-white/10 bg-[#151C19] p-6 text-sm text-slate-400 shadow-[0_16px_50px_rgba(0,0,0,0.12)]">
+          <div className="h-5 w-44 animate-pulse rounded bg-white/10" />
+          <div className="mt-5 h-20 animate-pulse rounded-xl bg-white/[0.04]" />
+          <p className="mt-4">Loading account information...</p>
+        </section>
       )}
 
       {!loading && !profile && (
-        <div className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.05] p-5">
-          <p className="text-sm font-semibold text-amber-300">Preview Mode — profile details are not loaded.</p>
-          <p className="mt-2 text-xs leading-5 text-slate-400">
-            {profileError || "Sign in and connect the backend to view or update real account information."}
+        <section className="rounded-2xl border border-amber-400/20 bg-[#151C19] p-6">
+          <p className="text-sm font-semibold text-amber-300">Account information unavailable</p>
+          <p className="mt-2 text-sm leading-6 text-slate-400">
+            {profileError || "Connect to the backend to view your account information."}
           </p>
-          <button type="button" onClick={() => { setLoading(true); setProfileError(""); setRetryCount((count) => count + 1); } } className={`${buttonClass} mt-4`}>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setProfileError("");
+              setRetryCount((count) => count + 1);
+            }}
+            className={`${buttonClass} mt-5`}
+          >
             Retry Connection
           </button>
-        </div>
+        </section>
       )}
 
-      {(profile || !loading) && (
+      {profile && (
         <>
-          <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-6">
+          <section className="rounded-2xl border border-white/[0.08] bg-[#151C19] p-5 shadow-[0_18px_55px_rgba(0,0,0,0.12)] sm:p-6">
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold text-white">Account Information</h2>
-                <p className="mt-1 text-xs text-slate-500">Your current backend account details.</p>
+                <h2 className="text-xl font-semibold tracking-tight text-white">
+                  Account Information
+                </h2>
+                <p className="mt-1 text-sm text-slate-400">
+                  Your current backend account details.
+                </p>
               </div>
-              {profile ? (
-                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${profile.is_active ? "bg-emerald-500/10 text-emerald-400" : "bg-red-500/10 text-red-300"}`}>
-                  {profile.is_active ? "Active account" : "Inactive account"}
-                </span>
-              ) : (
-                <span className="rounded-full bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-300">
-                  Preview only
-                </span>
-              )}
+              <span
+                className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                  profile.is_active
+                    ? "bg-emerald-500/10 text-emerald-300"
+                    : "bg-red-500/10 text-red-300"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    profile.is_active ? "bg-emerald-400" : "bg-red-400"
+                  }`}
+                />
+                {profile.is_active ? "Active account" : "Inactive account"}
+              </span>
             </div>
 
-            <div className="mb-6 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-white/[0.07] bg-[#0D1310] p-4">
-                <p className="text-[10px] uppercase tracking-wider text-slate-500">User ID</p>
-                <p className="mt-2 font-mono text-sm text-white">{profile ? profile.id : "Not loaded"}</p>
+            <div className="mb-6 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+              <div className="rounded-xl border border-white/[0.08] bg-[#0D1310] px-4 py-4">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  User ID
+                </p>
+                <p className="mt-2 font-mono text-base text-white">{profile.id}</p>
               </div>
-              <div className="rounded-xl border border-white/[0.07] bg-[#0D1310] p-4 sm:col-span-2">
-                <p className="text-[10px] uppercase tracking-wider text-slate-500">Account Status</p>
-                <p className="mt-2 text-sm text-white">{profile ? (profile.is_active ? "Enabled" : "Disabled") : "Sign-in required"}</p>
+              <div className="rounded-xl border border-white/[0.08] bg-[#0D1310] px-4 py-4">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  Account Status
+                </p>
+                <p className="mt-2 text-base text-white">
+                  {profile.is_active ? "Enabled" : "Disabled"}
+                </p>
               </div>
             </div>
 
             <form onSubmit={handleProfileUpdate} className="space-y-5">
-              <div className="grid gap-5 sm:grid-cols-2">
-                <label className="block text-xs font-semibold text-slate-300">
+              <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+                <label className="block text-sm font-medium text-slate-300">
                   Username
                   <input
                     value={username}
@@ -277,7 +243,7 @@ export default function ProfileManager() {
                     required
                   />
                 </label>
-                <label className="block text-xs font-semibold text-slate-300">
+                <label className="block text-sm font-medium text-slate-300">
                   Email Address
                   <input
                     type="email"
@@ -291,73 +257,23 @@ export default function ProfileManager() {
                 </label>
               </div>
 
-              {profileError && <p role="alert" className="text-xs text-red-300">{profileError}</p>}
-              {profileSuccess && <p role="status" className="text-xs text-emerald-400">{profileSuccess}</p>}
+              {profileError && (
+                <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/[0.06] px-3 py-2 text-xs text-red-300">
+                  {profileError}
+                </p>
+              )}
+              {profileSuccess && (
+                <p role="status" className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-300">
+                  {profileSuccess}
+                </p>
+              )}
 
-              <button type="submit" disabled={savingProfile || !profile} className={buttonClass}>
+              <button type="submit" disabled={savingProfile} className={buttonClass}>
                 {savingProfile ? "Saving Changes..." : "Save Profile Changes"}
               </button>
             </form>
           </section>
 
-          <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-6">
-            <div className="mb-6">
-              <h2 className="text-lg font-semibold text-white">Change Password</h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Confirm your current password before setting a new one.
-              </p>
-            </div>
-
-            <form onSubmit={handlePasswordChange} className="space-y-5">
-              <div className="grid gap-5 sm:grid-cols-2">
-                <label className="block text-xs font-semibold text-slate-300 sm:col-span-2">
-                  Current Password
-                  <input
-                    type="password"
-                    value={currentPassword}
-                    onChange={(event) => setCurrentPassword(event.target.value)}
-                    className={inputClass}
-                    autoComplete="current-password"
-                    maxLength={128}
-                    required
-                  />
-                </label>
-                <label className="block text-xs font-semibold text-slate-300">
-                  New Password
-                  <input
-                    type="password"
-                    value={newPassword}
-                    onChange={(event) => setNewPassword(event.target.value)}
-                    className={inputClass}
-                    autoComplete="new-password"
-                    minLength={8}
-                    maxLength={128}
-                    required
-                  />
-                </label>
-                <label className="block text-xs font-semibold text-slate-300">
-                  Confirm New Password
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(event) => setConfirmPassword(event.target.value)}
-                    className={inputClass}
-                    autoComplete="new-password"
-                    minLength={8}
-                    maxLength={128}
-                    required
-                  />
-                </label>
-              </div>
-
-              {passwordError && <p role="alert" className="text-xs text-red-300">{passwordError}</p>}
-              {passwordSuccess && <p role="status" className="text-xs text-emerald-400">{passwordSuccess}</p>}
-
-              <button type="submit" disabled={changingPassword || !profile} className={buttonClass}>
-                {changingPassword ? "Changing Password..." : "Change Password"}
-              </button>
-            </form>
-          </section>
         </>
       )}
     </div>

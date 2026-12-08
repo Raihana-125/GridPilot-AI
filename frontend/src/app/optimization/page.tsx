@@ -97,6 +97,30 @@ type ScheduleRunDetails = ScheduleRun & {
 
 type AllocationTab = "optimized" | "fcfs" | "equal_share";
 
+type SiteConfigurationSummary = {
+  site_configuration_id: number;
+  site_name: string;
+  max_site_power_kw: number | string;
+  is_active: boolean;
+};
+
+type EVSessionSummary = {
+  session_id: number;
+  arrival_time?: string;
+  departure_time?: string;
+};
+
+type ElectricityTariffSummary = {
+  tariff_id: number;
+  tariff_name: string;
+  currency: string;
+  is_active: boolean;
+  start_time?: string;
+  end_time?: string;
+};
+
+type AnalysisTab = "forecast" | "comparison" | "allocation";
+
 const inputClass =
   "w-full rounded-xl border border-white/10 bg-[#080D0B] px-4 py-3 text-sm text-white outline-none transition focus:border-emerald-500";
 
@@ -337,6 +361,64 @@ function MetricCard({
   );
 }
 
+
+function StrategyPeakChart({
+  rows,
+}: {
+  rows: Array<{ key: string; label: string; metrics: Record<string, unknown> }>;
+}) {
+  const values = rows
+    .map((row) => ({ ...row, peak: numberValue(row.metrics.Peak_Load_kW) }))
+    .filter((row) => row.peak !== null);
+  const maximum = Math.max(1, ...values.map((row) => row.peak ?? 0));
+  const barColors: Record<string, string> = {
+    Baseline: "bg-slate-500",
+    FCFS: "bg-amber-500",
+    Equal_Share: "bg-sky-400",
+    Optimized: "bg-emerald-500",
+  };
+
+  if (!values.length) {
+    return (
+      <div className="flex min-h-[220px] items-center justify-center rounded-xl border border-dashed border-white/10 bg-[#0B110E] px-6 text-center text-sm text-slate-500">
+        Strategy peak-load comparison is not available for this run.
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-white/[0.07] bg-[#0B110E] p-4 sm:p-5">
+      <div className="mb-5 flex items-center justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-white">Peak Load by Strategy</p>
+          <p className="mt-1 text-xs text-slate-500">Lower peak demand indicates a flatter aggregate load profile.</p>
+        </div>
+        <span className="rounded-lg border border-white/10 px-2.5 py-1 text-[10px] font-semibold text-slate-400">kW</span>
+      </div>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 sm:gap-5">
+        {values.map((row) => {
+          const width = Math.max(5, ((row.peak ?? 0) / maximum) * 100);
+          return (
+            <div key={row.key} className="min-w-0">
+              <div className="flex h-40 items-end justify-center rounded-lg border border-white/[0.04] bg-white/[0.015] px-3 pb-3">
+                <div className="flex h-full w-full items-end justify-center">
+                  <div
+                    className={`w-full max-w-[76px] rounded-t-lg ${barColors[row.key] ?? "bg-emerald-500"} opacity-90 transition-all`}
+                    style={{ height: `${width}%` }}
+                    title={`${row.label}: ${formatNumber(row.peak)} kW`}
+                  />
+                </div>
+              </div>
+              <p className="mt-3 truncate text-center text-xs font-semibold text-slate-300">{row.label}</p>
+              <p className="mt-1 text-center font-mono text-sm font-bold text-white">{formatNumber(row.peak)} <span className="text-[10px] font-medium text-slate-500">kW</span></p>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function OptimizationPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
@@ -354,6 +436,13 @@ export default function OptimizationPage() {
   const [comparison, setComparison] = useState<ComparisonResponse | null>(null);
   const [runStatus, setRunStatus] = useState<RunStatus | null>(null);
   const [runDetails, setRunDetails] = useState<ScheduleRunDetails | null>(null);
+  const [siteConfigurations, setSiteConfigurations] = useState<SiteConfigurationSummary[]>([]);
+  const [workspaceSessions, setWorkspaceSessions] = useState<EVSessionSummary[]>([]);
+  const [electricityTariffs, setElectricityTariffs] = useState<ElectricityTariffSummary[]>([]);
+  const [prerequisitesLoading, setPrerequisitesLoading] = useState(false);
+  const [prerequisitesError, setPrerequisitesError] = useState("");
+  const [prerequisiteRefreshKey, setPrerequisiteRefreshKey] = useState(0);
+  const [analysisTab, setAnalysisTab] = useState<AnalysisTab>("forecast");
   const [resultsLoading, setResultsLoading] = useState(false);
   const [resultsRefreshKey, setResultsRefreshKey] = useState(0);
   const [resultsWarning, setResultsWarning] = useState("");
@@ -368,11 +457,6 @@ export default function OptimizationPage() {
   const [exportBusy, setExportBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-
-  const selectedProject = useMemo(
-    () => projects.find((project) => String(project.project_id) === selectedProjectId),
-    [projects, selectedProjectId],
-  );
 
   const selectedRun = useMemo(
     () => runs.find((run) => String(run.schedule_run_id) === selectedRunId),
@@ -399,6 +483,8 @@ export default function OptimizationPage() {
         setProjects(data);
         setProjectsError("");
         setRunsLoading(data.length > 0);
+        setPrerequisitesLoading(data.length > 0);
+        setPrerequisitesError("");
         setSelectedProjectId((current) => {
           if (data.some((project) => String(project.project_id) === current)) return current;
           return data.length ? String(data[0].project_id) : "";
@@ -449,6 +535,69 @@ export default function OptimizationPage() {
       active = false;
     };
   }, [selectedProjectId, runRefreshKey]);
+
+  useEffect(() => {
+    if (!selectedProjectId) return;
+
+    let active = true;
+
+    async function loadPrerequisites() {
+      const results = await Promise.allSettled([
+        apiRequest<SiteConfigurationSummary[]>(
+          `/api/projects/${selectedProjectId}/site-configurations`,
+        ),
+        apiRequest<EVSessionSummary[]>(
+          `/api/projects/${selectedProjectId}/sessions`,
+        ),
+        apiRequest<ElectricityTariffSummary[]>(
+          `/api/projects/${selectedProjectId}/tariffs`,
+        ),
+      ]);
+
+      if (!active) return;
+
+      const errors: string[] = [];
+      if (results[0].status === "fulfilled" && Array.isArray(results[0].value)) {
+        setSiteConfigurations(results[0].value);
+      } else {
+        setSiteConfigurations([]);
+        errors.push("site configuration");
+      }
+
+      if (results[1].status === "fulfilled" && Array.isArray(results[1].value)) {
+        setWorkspaceSessions(results[1].value);
+      } else {
+        setWorkspaceSessions([]);
+        errors.push("EV sessions");
+      }
+
+      if (results[2].status === "fulfilled" && Array.isArray(results[2].value)) {
+        setElectricityTariffs(results[2].value);
+      } else {
+        setElectricityTariffs([]);
+        errors.push("electricity tariffs");
+      }
+
+      setPrerequisitesError(
+        errors.length
+          ? `Unable to verify ${errors.join(", ")}. Refresh the workspace or check the connection.`
+          : "",
+      );
+      setPrerequisitesLoading(false);
+    }
+
+    void loadPrerequisites().catch((loadError) => {
+      if (!active) return;
+      setPrerequisitesError(
+        loadError instanceof Error ? loadError.message : "Unable to verify project prerequisites.",
+      );
+      setPrerequisitesLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedProjectId, prerequisiteRefreshKey]);
 
   useEffect(() => {
     if (!selectedProjectId || !selectedRunId) return;
@@ -612,6 +761,7 @@ export default function OptimizationPage() {
         generated_at: typeof result.generated_at === "string" ? result.generated_at : null,
       });
 
+      setAnalysisTab("forecast");
       setNotice(`Forecast generated successfully. Forecast run #${data.schedule_run_id}.`);
       setSelectedRunId(String(data.schedule_run_id));
       setResultsLoading(true);
@@ -649,6 +799,7 @@ export default function OptimizationPage() {
       }
 
       setForecast(null);
+      setAnalysisTab("comparison");
       setSelectedRunId(String(run.schedule_run_id));
       setResultsLoading(true);
       setRunsLoading(true);
@@ -691,6 +842,7 @@ export default function OptimizationPage() {
       }
 
       setForecast(null);
+      setAnalysisTab("comparison");
       setSelectedRunId(String(run.schedule_run_id));
       setResultsLoading(true);
       setRunsLoading(true);
@@ -823,520 +975,793 @@ export default function OptimizationPage() {
       }));
   }, [comparison]);
 
+  const activeSiteConfiguration =
+    siteConfigurations.find((configuration) => configuration.is_active) ?? null;
+  const activeTariffs = electricityTariffs.filter((tariff) => tariff.is_active);
+  const siteReady = Boolean(activeSiteConfiguration);
+  const sessionsReady = workspaceSessions.length > 0;
+  const tariffsReady = activeTariffs.length > 0;
+  const prerequisitesVerified = Number(siteReady) + Number(sessionsReady) + Number(tariffsReady);
+
+  const forecastValues = forecast?.forecasted_demand_kw ?? [];
+  const forecastPeak = forecastValues.length ? Math.max(...forecastValues) : null;
+  const forecastMinimum = forecastValues.length ? Math.min(...forecastValues) : null;
+  const forecastAverage = forecastValues.length
+    ? forecastValues.reduce((sum, value) => sum + value, 0) / forecastValues.length
+    : null;
+  const forecastPeakHour = forecastPeak === null ? null : forecastValues.indexOf(forecastPeak) + 1;
+
+  const baselineComparison = comparisonRows.find((row) => row.key === "Baseline");
+  const fcfsComparison = comparisonRows.find((row) => row.key === "FCFS");
+  const optimizedComparison = comparisonRows.find((row) => row.key === "Optimized");
+  const optimizedPeak = numberValue(
+    optimizedComparison?.metrics.Peak_Load_kW ?? evaluation?.optimized_peak_load_kw,
+  );
+  const peakReferenceRow = fcfsComparison ?? baselineComparison;
+  const peakReference = numberValue(
+    peakReferenceRow?.metrics.Peak_Load_kW ??
+      (peakReferenceRow === baselineComparison ? evaluation?.baseline_peak_load_kw : null),
+  );
+  const peakReduction =
+    peakReference !== null && peakReference > 0 && optimizedPeak !== null
+      ? ((peakReference - optimizedPeak) / peakReference) * 100
+      : null;
+  const peakReferenceLabel = fcfsComparison ? "FCFS" : "Baseline";
+
+  const baselineCost = numberValue(baselineComparison?.metrics.Estimated_Cost);
+  const optimizedCost = numberValue(optimizedComparison?.metrics.Estimated_Cost);
+  const estimatedCostSavings =
+    baselineCost !== null && optimizedCost !== null ? baselineCost - optimizedCost : null;
+  const savingsCurrency = activeTariffs[0]?.currency ?? "USD";
+  const savingsDisplay =
+    estimatedCostSavings === null
+      ? "—"
+      : `${estimatedCostSavings < 0 ? "−" : ""}${savingsCurrency === "USD" ? "$" : `${savingsCurrency} `}${formatNumber(Math.abs(estimatedCostSavings))}`;
+
+  const comparisonPeakRows = comparisonRows.filter(
+    (row) => numberValue(row.metrics.Peak_Load_kW) !== null,
+  );
+
   return (
-    <div className="mx-auto w-full max-w-[1500px] space-y-6">
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-        <div>
-          <p className="text-xs font-bold tracking-[2px] text-emerald-400">
-            GRIDPILOT AI / INTELLIGENCE
-          </p>
-          <h1 className="mt-3 text-3xl font-bold tracking-tight text-white">
-            Forecasting & Optimization
-          </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
-            Generate charging-demand forecasts, execute EV charging optimization, compare scheduling strategies and review saved performance results.
-          </p>
-        </div>
-        <Link href="/projects" className={buttonSecondary}>
-          Manage Projects
-        </Link>
-      </div>
-
-      {error ? (
-        <div role="alert" className="rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-          {error}
-        </div>
-      ) : null}
-      {notice ? (
-        <div role="status" className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-          {notice}
-        </div>
-      ) : null}
-
-      <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
-          <div className="min-w-0 flex-1">
-            <label htmlFor="project-select" className="mb-2 block text-xs font-semibold text-slate-300">
-              Active Project
+    <div className="mx-auto w-full max-w-[1600px] space-y-5">
+      <section className="rounded-2xl border border-white/[0.08] bg-[#111A16] p-4 shadow-[0_16px_48px_rgba(0,0,0,0.12)] sm:p-5">
+        <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-center 2xl:justify-between">
+          <div className="grid min-w-0 flex-1 gap-3 md:grid-cols-[minmax(230px,1fr)_auto_auto] md:items-end">
+            <label htmlFor="project-select" className="block min-w-0 text-[11px] font-semibold text-slate-400">
+              Active Workspace Project
+              <select
+                id="project-select"
+                value={selectedProjectId}
+                onChange={(event) => {
+                  setSiteConfigurations([]);
+                  setWorkspaceSessions([]);
+                  setElectricityTariffs([]);
+                  setPrerequisitesLoading(true);
+                  setPrerequisitesError("");
+                  setSelectedProjectId(event.target.value);
+                  setForecast(null);
+                  setRuns([]);
+                  setSelectedRunId("");
+                  setAllocations(null);
+                  setEvaluation(null);
+                  setComparison(null);
+                  setRunStatus(null);
+                  setRunDetails(null);
+                  setResultsWarning("");
+                  setResultsLoading(false);
+                  setRunsLoading(true);
+                  setProjectsError("");
+                  setError("");
+                  setNotice("");
+                  setAnalysisTab("forecast");
+                }}
+                disabled={projectsLoading || projects.length === 0}
+                className={`${inputClass} mt-1.5 min-h-10 py-2.5 font-semibold`}
+              >
+                {projects.length === 0 ? <option value="">No project available</option> : null}
+                {projects.map((project) => (
+                  <option key={project.project_id} value={String(project.project_id)}>
+                    {project.project_name} (ID: {project.project_id})
+                  </option>
+                ))}
+              </select>
             </label>
-            <select
-              id="project-select"
-              value={selectedProjectId}
-              onChange={(event) => {
-                setSelectedProjectId(event.target.value);
-                setForecast(null);
-                setRuns([]);
-                setSelectedRunId("");
-                setAllocations(null);
-                setEvaluation(null);
-                setComparison(null);
-                setRunStatus(null);
-                setRunDetails(null);
-                setResultsWarning("");
-                setResultsLoading(false);
-                setRunsLoading(true);
-                setProjectsError("");
-                setError("");
-                setNotice("");
-              }}
-              disabled={projectsLoading || projects.length === 0}
-              className={inputClass}
-            >
-              {projects.length === 0 ? <option value="">No project available</option> : null}
-              {projects.map((project) => (
-                <option key={project.project_id} value={String(project.project_id)}>
-                  {project.project_name} (ID: {project.project_id})
-                </option>
-              ))}
-            </select>
-            {selectedProject ? (
-              <p className="mt-2 text-[11px] text-slate-500">
-                All schedule runs and results below belong to {selectedProject.project_name}.
-              </p>
-            ) : null}
-          </div>
-          <div className="flex flex-wrap gap-2">
+
+            <div className={`inline-flex min-h-10 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+              prerequisitesVerified === 3
+                ? "border-emerald-500/25 bg-emerald-500/[0.09] text-emerald-300"
+                : "border-amber-400/20 bg-amber-400/[0.06] text-amber-200"
+            }`}>
+              <span className="text-sm">{prerequisitesLoading ? "…" : prerequisitesVerified === 3 ? "✓" : "!"}</span>
+              <span>
+                {prerequisitesLoading
+                  ? "Checking prerequisites..."
+                  : `Prerequisites ${prerequisitesVerified}/3`}
+              </span>
+            </div>
+
             <button
               type="button"
               onClick={() => {
-                setRunsLoading(true);
-                setRunRefreshKey((value) => value + 1);
+                document.getElementById("pipeline-parameters")?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "center",
+                });
               }}
-              disabled={!selectedProjectId || runsLoading}
               className={buttonSecondary}
             >
-              {runsLoading ? "Refreshing..." : "Refresh History"}
+              <span className="mr-2">☷</span>
+              Configure Parameters
             </button>
           </div>
-        </div>
 
-        {projectsLoading ? (
-          <p className="mt-4 text-xs text-slate-500">Loading projects from the backend...</p>
-        ) : projectsError ? (
-          <p className="mt-4 text-xs text-amber-300">{projectsError}</p>
-        ) : projects.length === 0 ? (
-          <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-4">
-            <p className="text-sm font-semibold text-amber-200">Create a project first</p>
-            <p className="mt-1 text-xs leading-5 text-slate-400">
-              Forecasting and optimization require a project owned by your signed-in account.
-            </p>
-            <Link href="/projects" className="mt-3 inline-flex text-xs font-semibold text-emerald-300 hover:text-emerald-200">
-              Go to Project Management →
-            </Link>
-          </div>
-        ) : null}
-      </section>
-
-      <section className="grid gap-5 xl:grid-cols-2">
-        <div className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/10 text-lg text-sky-300">⌁</div>
-            <div>
-              <h2 className="text-base font-semibold text-white">Demand Forecasting</h2>
-              <p className="mt-1 text-xs text-slate-500">Backend historical-data forecasting API</p>
-            </div>
-          </div>
-          <div className="mt-5 grid gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="forecast-model" className="mb-2 block text-xs font-semibold text-slate-300">Forecast model</label>
-              <select
-                id="forecast-model"
-                value={forecastModel}
-                onChange={(event) => setForecastModel(event.target.value)}
-                className={inputClass}
-                disabled={forecastBusy || optimizationBusy}
-              >
-                <option value="RandomForest">Random Forest</option>
-                <option value="HistoricalHourlyBaseline">Historical Hourly Baseline</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="forecast-horizon" className="mb-2 block text-xs font-semibold text-slate-300">Forecast horizon (hours)</label>
-              <select
-                id="forecast-horizon"
-                value={forecastHorizon}
-                onChange={(event) => setForecastHorizon(event.target.value)}
-                className={inputClass}
-                disabled={forecastBusy || optimizationBusy}
-              >
-                <option value="24">24 hours</option>
-                <option value="48">48 hours</option>
-                <option value="72">72 hours</option>
-                <option value="168">7 days (168 hours)</option>
-              </select>
-            </div>
-          </div>
-          <p className="mt-3 text-[11px] leading-5 text-slate-500">
-            The current Backend forecasting endpoint uses the configured historical dataset. Random Forest falls back to the historical hourly baseline when the dataset does not contain enough training intervals.
-          </p>
-          <button
-            type="button"
-            onClick={() => void generateForecast()}
-            disabled={!selectedProjectId || forecastBusy || optimizationBusy}
-            className={`${buttonPrimary} mt-5 w-full`}
-          >
-            {forecastBusy ? "Generating Forecast..." : "Generate Demand Forecast"}
-          </button>
-        </div>
-
-        <div className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-lg text-emerald-300">⚡</div>
-            <div>
-              <h2 className="text-base font-semibold text-white">EV Charging Optimization</h2>
-              <p className="mt-1 text-xs text-slate-500">PuLP optimization with FCFS and Equal-Share baselines</p>
-            </div>
-          </div>
-          <div className="mt-5">
-            <label htmlFor="run-name" className="mb-2 block text-xs font-semibold text-slate-300">Schedule run name</label>
-            <input
-              id="run-name"
-              value={runName}
-              onChange={(event) => setRunName(event.target.value)}
-              maxLength={150}
-              className={inputClass}
-              placeholder="Optimization Run"
-              disabled={optimizationBusy || forecastBusy}
-            />
-          </div>
-          <p className="mt-3 text-[11px] leading-5 text-slate-500">
-            Optimization uses the selected project’s active site configuration, electricity tariffs and saved EV sessions. Configure these before running.
-          </p>
-          <div className="mt-5 grid gap-2 sm:grid-cols-2">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void generateForecast()}
+              disabled={!selectedProjectId || forecastBusy || optimizationBusy}
+              className={buttonSecondary}
+            >
+              <span className="mr-2 text-emerald-400">⌁</span>
+              {forecastBusy ? "Generating..." : "Generate Forecast"}
+            </button>
             <button
               type="button"
               onClick={() => void runOptimization()}
               disabled={!selectedProjectId || optimizationBusy || forecastBusy}
-              className={buttonPrimary}
+              className={buttonSecondary}
             >
+              <span className="mr-2 text-amber-400">⚙</span>
               {optimizationBusy ? "Running..." : "Run Optimization"}
             </button>
             <button
               type="button"
               onClick={() => void runFullPipeline()}
               disabled={!selectedProjectId || optimizationBusy || forecastBusy}
-              className={buttonSecondary}
+              className={`${buttonPrimary} shadow-[0_8px_22px_rgba(16,185,129,0.16)]`}
             >
+              <span className="mr-2">▶</span>
               Run Full Pipeline
             </button>
           </div>
-          <p className="mt-2 text-[10px] text-slate-500">
-            Full Pipeline runs forecasting, optimization, baseline scheduling and evaluation together.
-          </p>
         </div>
-      </section>
 
-      <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-white">Demand Forecast Chart</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              {forecast?.generated_at ? `Generated ${formatDate(forecast.generated_at)}` : "Forecast output from the backend model"}
-            </p>
-          </div>
-          {forecast ? (
-            <div className="flex flex-wrap gap-2 text-[11px]">
-              <span className="rounded-lg border border-white/10 px-3 py-2 text-slate-300">Model: {forecast.model_name}</span>
-              <span className="rounded-lg border border-white/10 px-3 py-2 text-slate-300">Horizon: {forecast.forecast_horizon}h</span>
-              {forecast.mae !== null && forecast.mae !== undefined ? (
-                <span className="rounded-lg border border-white/10 px-3 py-2 text-slate-300">MAE: {formatNumber(forecast.mae)}</span>
-              ) : null}
-              {forecast.rmse !== null && forecast.rmse !== undefined ? (
-                <span className="rounded-lg border border-white/10 px-3 py-2 text-slate-300">RMSE: {formatNumber(forecast.rmse)}</span>
-              ) : null}
-            </div>
-          ) : null}
+        {projectsLoading ? (
+          <p className="mt-3 text-xs text-slate-500">Loading projects from the backend...</p>
+        ) : projectsError ? (
+          <p role="alert" className="mt-3 text-xs text-amber-300">{projectsError}</p>
+        ) : projects.length === 0 ? (
+          <p className="mt-3 text-xs text-amber-300">
+            No project is available. <Link href="/projects" className="underline underline-offset-2">Create a project</Link> to begin.
+          </p>
+        ) : null}
+
+        <div className="mt-4 grid gap-2 border-t border-white/[0.07] pt-4 md:grid-cols-3">
+          <Link
+            href="/site-configuration"
+            className="group flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#0B120F] px-3 py-3 transition hover:border-emerald-500/25"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400">ϟ</span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-white">Active Site Config</span>
+                <span className="mt-0.5 block truncate text-[10px] text-slate-500">
+                  {prerequisitesLoading
+                    ? "Checking site configuration..."
+                    : activeSiteConfiguration
+                      ? `${activeSiteConfiguration.site_name} · Max Site Power ${formatNumber(activeSiteConfiguration.max_site_power_kw)} kW`
+                      : "No active site configuration"}
+                </span>
+              </span>
+            </span>
+            <span className="shrink-0 text-xs font-semibold text-emerald-400">{siteReady ? "Edit →" : "Add →"}</span>
+          </Link>
+
+          <Link
+            href="/ev-sessions"
+            className="group flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#0B120F] px-3 py-3 transition hover:border-emerald-500/25"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400">▱</span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-white">Saved EV Sessions</span>
+                <span className="mt-0.5 block truncate text-[10px] text-slate-500">
+                  {prerequisitesLoading ? "Checking sessions..." : `${workspaceSessions.length} session${workspaceSessions.length === 1 ? "" : "s"} saved for this project`}
+                </span>
+              </span>
+            </span>
+            <span className="shrink-0 text-xs font-semibold text-emerald-400">Manage →</span>
+          </Link>
+
+          <Link
+            href="/site-configuration"
+            className="group flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#0B120F] px-3 py-3 transition hover:border-emerald-500/25"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400">◎</span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-white">Electricity Tariffs</span>
+                <span className="mt-0.5 block truncate text-[10px] text-slate-500">
+                  {prerequisitesLoading
+                    ? "Checking tariffs..."
+                    : activeTariffs.length
+                      ? `${activeTariffs.length} active tariff${activeTariffs.length === 1 ? "" : "s"} · ${activeTariffs.map((tariff) => tariff.tariff_name).slice(0, 2).join(" / ")}`
+                      : "No active tariff configured"}
+                </span>
+              </span>
+            </span>
+            <span className="shrink-0 text-xs font-semibold text-emerald-400">Tariffs →</span>
+          </Link>
         </div>
-        <div className="mt-5">
-          <ForecastChart forecast={forecast} />
-        </div>
-        {forecast?.notes ? (
-          <p className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs leading-5 text-amber-200">
-            {forecast.notes}
+
+        {prerequisitesError ? (
+          <p role="alert" className="mt-3 text-[11px] text-amber-200">{prerequisitesError}</p>
+        ) : null}
+        {prerequisitesVerified < 3 && !prerequisitesLoading && !prerequisitesError && selectedProjectId ? (
+          <p className="mt-3 text-[11px] text-slate-500">
+            {!siteReady || !sessionsReady
+              ? "An active Site Configuration and at least one saved EV Session are required before optimization can run. Active tariffs are recommended for tariff-aware cost evaluation."
+              : "Required project inputs are available. Active electricity tariffs are recommended for tariff-aware cost evaluation."}
           </p>
         ) : null}
       </section>
 
-      <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-white">Schedule Run History</h2>
-            <p className="mt-1 text-xs text-slate-500">Saved backend runs for the selected project</p>
-          </div>
-          <span className="text-xs text-slate-400">{runs.length} run(s)</span>
-        </div>
-
-        {runsLoading ? (
-          <p className="mt-5 text-sm text-slate-500">Loading schedule history...</p>
-        ) : runs.length === 0 ? (
-          <div className="mt-5 rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">
-            No schedule runs have been recorded for this project yet.
-          </div>
-        ) : (
-          <div className="mt-5 overflow-x-auto">
-            <table className="w-full min-w-[650px] text-left text-xs">
-              <thead className="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-3 py-3 font-semibold">Run</th>
-                  <th className="px-3 py-3 font-semibold">Name</th>
-                  <th className="px-3 py-3 font-semibold">Created</th>
-                  <th className="px-3 py-3 font-semibold">Status</th>
-                  <th className="px-3 py-3 text-right font-semibold">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.06]">
-                {runs.map((run) => (
-                  <tr key={run.schedule_run_id} className={String(run.schedule_run_id) === selectedRunId ? "bg-emerald-500/[0.05]" : ""}>
-                    <td className="px-3 py-3 font-mono text-slate-300">#{run.schedule_run_id}</td>
-                    <td className="px-3 py-3 text-slate-200">{run.run_name || "Unnamed run"}</td>
-                    <td className="px-3 py-3 text-slate-400">{formatDate(run.created_at || run.started_at)}</td>
-                    <td className="px-3 py-3">
-                      <span className={`rounded-md border px-2 py-1 text-[10px] font-semibold uppercase ${statusClass(run.status)}`}>
-                        {run.status}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setForecast(null);
-                          setAllocations(null);
-                          setEvaluation(null);
-                          setComparison(null);
-                          setRunStatus(null);
-                          setResultsLoading(true);
-                          setSelectedRunId(String(run.schedule_run_id));
-                        }}
-                        className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-semibold text-emerald-300 hover:border-emerald-500/40"
-                      >
-                        View Results
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {selectedRunId ? (
-        <>
-          <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-base font-semibold text-white">
-                  Run Results {selectedRun ? `· #${selectedRun.schedule_run_id}` : `· #${selectedRunId}`}
-                </h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  {selectedRun?.run_name || "Schedule run"} · {formatDate(runStatus?.completed_at || selectedRun?.completed_at)}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded-lg border px-3 py-2 text-[10px] font-semibold uppercase ${statusClass(runStatus?.status || selectedRun?.status)}`}>
-                  {runStatus?.status || selectedRun?.status || "Unknown"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setResultsRefreshKey((value) => value + 1)}
-                  disabled={resultsLoading}
-                  className={buttonSecondary}
-                >
-                  {resultsLoading ? "Refreshing..." : "Refresh Results"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void exportSchedule()}
-                  disabled={exportBusy || runStatus?.status !== "completed"}
-                  className={buttonSecondary}
-                >
-                  {exportBusy ? "Preparing CSV..." : "Export Optimized CSV"}
-                </button>
-                <button
-                  type="button"
-                  onClick={exportEvaluationSummary}
-                  disabled={resultsLoading || runStatus?.status !== "completed"}
-                  className={buttonSecondary}
-                >
-                  Export Evaluation CSV
-                </button>
-              </div>
-            </div>
-
-            {resultsLoading ? (
-              <p className="mt-5 text-sm text-slate-500">Loading saved results...</p>
-            ) : null}
-            {runStatus?.status === "failed" || selectedRun?.status === "failed" ? (
-              <p className="mt-4 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs leading-5 text-red-200">
-                {runStatus?.error_message || selectedRun?.error_message || "The backend marked this run as failed."}
-              </p>
-            ) : null}
-            {resultsWarning ? (
-              <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs leading-5 text-amber-200">
-                {resultsWarning}
-              </p>
-            ) : null}
-
-            {evaluation ? (
-              <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-                <MetricCard label="Estimated Cost" value={runDetails?.estimated_cost_usd ?? selectedRun?.estimated_cost_usd} unit="USD" />
-                <MetricCard label="Baseline Peak Load" value={evaluation.baseline_peak_load_kw} unit="kW" />
-                <MetricCard label="Optimized Peak Load" value={evaluation.optimized_peak_load_kw} unit="kW" />
-                <MetricCard label="Average Waiting Time" value={evaluation.average_waiting_time_hrs} unit="hrs" />
-                <MetricCard label="Deadline Success" value={evaluation.deadline_success_rate_pct} unit="%" />
-                <MetricCard label="Unmet Energy" value={evaluation.unmet_energy_kwh} unit="kWh" />
-              </div>
-            ) : !resultsLoading && runStatus?.status === "completed" ? (
-              <div className="mt-5 rounded-xl border border-white/10 bg-[#0B110E] p-4 text-xs text-slate-500">
-                Evaluation metrics are not available for this run.
-              </div>
-            ) : null}
-          </section>
-
-          {runDetails?.input_snapshot ? (
-            <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <h2 className="text-base font-semibold text-white">Run Configuration Snapshot</h2>
-                  <p className="mt-1 text-xs text-slate-500">The exact configuration values recorded when this schedule was executed.</p>
-                </div>
-                <span className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Site config #{runDetails.input_snapshot.site_configuration_id ?? "—"}
-                </span>
-              </div>
-              <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                <MetricCard label="Site Power Limit" value={runDetails.input_snapshot.site_power_limit_kw} unit="kW" />
-                <MetricCard label="Scheduling Interval" value={runDetails.input_snapshot.slot_hours} unit="hours" />
-                <MetricCard label="EV Sessions" value={runDetails.input_snapshot.session_count} unit="sessions" />
-                <MetricCard label="Peak Rate Value" value={runDetails.input_snapshot.peak_rate} unit="per kWh" />
-                <MetricCard label="Off-Peak Rate Value" value={runDetails.input_snapshot.off_peak_rate} unit="per kWh" />
-                <MetricCard label="Total Optimized Power" value={runDetails.total_optimized_power_kw} unit="kW" />
-              </div>
-            </section>
-          ) : null}
-
-          <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
-            <div>
-              <h2 className="text-base font-semibold text-white">Scheduling Strategy Comparison</h2>
-              <p className="mt-1 text-xs text-slate-500">Baseline, FCFS, Equal-Share and optimized results returned by the evaluation API</p>
-            </div>
-            {comparisonRows.length ? (
-              <div className="mt-5 overflow-x-auto">
-                <table className="w-full min-w-[700px] text-left text-xs">
-                  <thead className="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-3 py-3">Strategy</th>
-                      <th className="px-3 py-3">Peak Load (kW)</th>
-                      <th className="px-3 py-3">Est. Cost</th>
-                      <th className="px-3 py-3">Waiting (hrs)</th>
-                      <th className="px-3 py-3">Deadline Success</th>
-                      <th className="px-3 py-3">Unmet Energy (kWh)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/[0.06]">
-                    {comparisonRows.map((row) => (
-                      <tr key={row.key} className={row.key === "Optimized" ? "bg-emerald-500/[0.06]" : ""}>
-                        <td className="px-3 py-3 font-semibold text-slate-200">{row.label}</td>
-                        <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Peak_Load_kW)}</td>
-                        <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Estimated_Cost)}</td>
-                        <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Average_Waiting_Time_hrs)}</td>
-                        <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Deadline_Success_Rate_pct)}%</td>
-                        <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Unmet_Energy_kWh)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="mt-5 rounded-xl border border-dashed border-white/10 p-5 text-sm text-slate-500">
-                Comparison data is not available for the selected run.
-              </p>
-            )}
-          </section>
-
-          <section className="rounded-2xl border border-white/[0.07] bg-[#151C19] p-5 sm:p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-base font-semibold text-white">Charging Allocation Schedule</h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  {allocations?.total_allocations ?? 0} stored allocation slot(s)
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {([
-                  ["optimized", "Optimized"],
-                  ["fcfs", "FCFS"],
-                  ["equal_share", "Equal Share"],
-                ] as const).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => setAllocationTab(value)}
-                    className={`rounded-lg border px-3 py-2 text-[11px] font-semibold transition ${
-                      allocationTab === value
-                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                        : "border-white/10 text-slate-400 hover:border-white/20"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {currentAllocations.length ? (
-              <div className="mt-5 max-h-[430px] overflow-auto rounded-xl border border-white/[0.06]">
-                <table className="w-full min-w-[720px] text-left text-xs">
-                  <thead className="sticky top-0 bg-[#101714] text-[10px] uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-3 py-3">Session</th>
-                      <th className="px-3 py-3">Slot</th>
-                      <th className="px-3 py-3">Start</th>
-                      <th className="px-3 py-3">End</th>
-                      <th className="px-3 py-3">Power (kW)</th>
-                      <th className="px-3 py-3">Energy (kWh)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/[0.06]">
-                    {currentAllocations.map((allocation) => (
-                      <tr key={allocation.allocation_id}>
-                        <td className="px-3 py-3 font-mono text-slate-300">#{allocation.session_id}</td>
-                        <td className="px-3 py-3 text-slate-400">{allocation.slot_index + 1}</td>
-                        <td className="px-3 py-3 text-slate-300">{formatDate(allocation.slot_start)}</td>
-                        <td className="px-3 py-3 text-slate-300">{formatDate(allocation.slot_end)}</td>
-                        <td className="px-3 py-3 text-emerald-300">{formatNumber(allocation.power_kw)}</td>
-                        <td className="px-3 py-3 text-slate-300">{formatNumber(allocation.allocated_energy_kwh)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="mt-5 rounded-xl border border-dashed border-white/10 p-5 text-sm text-slate-500">
-                No {allocationTab.replace("_", " ")} allocations are available for this run.
-              </p>
-            )}
-          </section>
-
-          <AggregateLoadChart
-            allocations={currentAllocations}
-            sitePowerLimit={runDetails?.input_snapshot?.site_power_limit_kw}
-            strategyLabel={allocationTab === "equal_share" ? "Equal Share" : allocationTab === "fcfs" ? "FCFS" : "Optimized"}
-          />
-        </>
+      {error ? (
+        <div role="alert" className="rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>
+      ) : null}
+      {notice ? (
+        <div role="status" className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{notice}</div>
       ) : null}
 
-      <section className="rounded-2xl border border-amber-400/15 bg-amber-400/[0.04] p-5">
-        <h2 className="text-sm font-semibold text-amber-200">Before running optimization</h2>
-        <p className="mt-2 text-xs leading-6 text-slate-400">
-          The selected project must have at least one active Site Configuration, saved EV Sessions and (optionally) active Electricity Tariffs. The backend pipeline reads these records from the database. If a prerequisite is missing, the backend returns a failed schedule run with an explanatory error.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-3 text-xs font-semibold">
-          <Link href="/ev-sessions" className="text-emerald-300 hover:text-emerald-200">Manage EV Sessions →</Link>
-          <Link href="/site-configuration" className="text-emerald-300 hover:text-emerald-200">Configure Site & Tariffs →</Link>
-          <Link href="/projects" className="text-emerald-300 hover:text-emerald-200">Manage Projects →</Link>
+      <section className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-4">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#111A16] p-5">
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-xs font-medium text-slate-400">Peak Forecasted Demand</p>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/[0.08] text-emerald-400">∿</span>
+          </div>
+          <div className="mt-4 flex items-end justify-between gap-3">
+            <p className="text-3xl font-bold tracking-tight text-white">
+              {formatNumber(forecastPeak)} <span className="text-xs font-medium text-slate-500">kW</span>
+            </p>
+            {forecastPeakHour !== null ? (
+              <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-[10px] font-semibold text-emerald-300">Hour {forecastPeakHour}</span>
+            ) : null}
+          </div>
+          <p className="mt-3 text-[10px] text-slate-500">
+            Min: {formatNumber(forecastMinimum)} kW · Avg: {formatNumber(forecastAverage)} kW
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-white/[0.08] bg-[#111A16] p-5">
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-xs font-medium text-slate-400">Model Error Metrics</p>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-500/20 bg-sky-500/[0.08] text-sky-300">◎</span>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">MAE</p>
+              <p className="mt-1 text-2xl font-bold text-white">{formatNumber(forecast?.mae)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">RMSE</p>
+              <p className="mt-1 text-2xl font-bold text-white">{formatNumber(forecast?.rmse)}</p>
+            </div>
+          </div>
+          <p className="mt-3 text-[10px] text-slate-500">{forecast?.model_name ?? "Forecast model metrics appear after generation"}</p>
+        </div>
+
+        <div className="rounded-2xl border border-white/[0.08] bg-[#111A16] p-5">
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-xs font-medium text-slate-400">Peak Load Shaving</p>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/20 bg-amber-500/[0.08] text-amber-300">⌁</span>
+          </div>
+          <p className="mt-4 text-3xl font-bold tracking-tight text-emerald-400">
+            {peakReduction === null ? "—" : `${formatNumber(peakReduction)}%`}
+          </p>
+          <p className="mt-3 text-[10px] text-slate-500">
+            {peakReduction === null
+              ? "Comparison metrics appear after optimization"
+              : `${peakReduction >= 0 ? "Reduction" : "Increase"} vs ${peakReferenceLabel} · Optimized peak ${formatNumber(optimizedPeak)} kW`}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-white/[0.08] bg-[#111A16] p-5">
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-xs font-medium text-slate-400">Est. Tariff Cost Savings</p>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-violet-500/20 bg-violet-500/[0.08] text-violet-300">✧</span>
+          </div>
+          <p className="mt-4 text-3xl font-bold tracking-tight text-white">
+            {savingsDisplay} <span className="text-xs font-semibold text-emerald-400">/ cycle</span>
+          </p>
+          <p className="mt-3 text-[10px] text-slate-500">
+            {estimatedCostSavings === null
+              ? "Cost comparison appears after optimization"
+              : "Baseline estimated cost minus optimized estimated cost"}
+          </p>
         </div>
       </section>
+
+      <section className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1.8fr)_minmax(330px,0.92fr)]">
+        <div className="min-w-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111A16]">
+          <div className="flex flex-col gap-3 border-b border-white/[0.07] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] px-3 py-1.5 font-mono text-[11px] font-bold text-emerald-300">
+                {selectedRun ? `Run #${selectedRun.schedule_run_id}` : "Workspace"}
+              </span>
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-bold text-white">Demand Forecast & Schedule Analysis</h2>
+                <p className="mt-0.5 text-[10px] text-slate-500">
+                  {selectedRun
+                    ? `${selectedRun.run_name || "Schedule run"} · ${formatDate(runStatus?.completed_at || selectedRun.completed_at || selectedRun.created_at)}`
+                    : "Generate a forecast or run the optimization pipeline to view analysis."}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {selectedRun ? (
+                <span className={`rounded-md border px-2.5 py-1.5 text-[10px] font-semibold uppercase ${statusClass(runStatus?.status || selectedRun.status)}`}>
+                  {runStatus?.status || selectedRun.status}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setResultsRefreshKey((value) => value + 1)}
+                disabled={!selectedRunId || resultsLoading}
+                aria-label="Refresh selected run results"
+                title="Refresh results"
+                className={`${buttonSecondary} min-h-8 px-2.5 py-1.5 text-[11px]`}
+              >
+                {resultsLoading ? "…" : "↻"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportSchedule()}
+                disabled={exportBusy || runStatus?.status !== "completed"}
+                className={`${buttonSecondary} min-h-8 px-3 py-1.5 text-[10px]`}
+              >
+                {exportBusy ? "Preparing..." : "↓ Optimized CSV"}
+              </button>
+              <button
+                type="button"
+                onClick={exportEvaluationSummary}
+                disabled={resultsLoading || runStatus?.status !== "completed"}
+                className={`${buttonSecondary} min-h-8 px-3 py-1.5 text-[10px]`}
+              >
+                ▤ Evaluation CSV
+              </button>
+            </div>
+          </div>
+
+          <div className="flex gap-1 overflow-x-auto border-b border-white/[0.07] px-4 pt-2">
+            {([
+              ["forecast", "1. Demand Forecast"],
+              ["comparison", "2. Strategy Comparison"],
+              ["allocation", "3. Allocation & Load Profile"],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setAnalysisTab(value)}
+                className={`shrink-0 border-b-2 px-3 py-3 text-xs font-semibold transition ${
+                  analysisTab === value
+                    ? "border-emerald-400 text-emerald-300"
+                    : "border-transparent text-slate-500 hover:text-slate-200"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-4 sm:p-5">
+            {resultsLoading ? (
+              <div className="mb-4 rounded-lg border border-white/[0.07] bg-[#0B120F] px-3 py-2 text-xs text-slate-400">
+                Loading saved run results...
+              </div>
+            ) : null}
+            {runStatus?.status === "failed" || selectedRun?.status === "failed" ? (
+              <div role="alert" className="mb-4 rounded-lg border border-red-500/20 bg-red-500/[0.07] p-3 text-xs leading-5 text-red-200">
+                {runStatus?.error_message || selectedRun?.error_message || "The backend marked this run as failed."}
+              </div>
+            ) : null}
+            {resultsWarning ? (
+              <div className="mb-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs leading-5 text-amber-200">
+                {resultsWarning}
+              </div>
+            ) : null}
+
+            {analysisTab === "forecast" ? (
+              <div className="space-y-4">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">Forecasted Charging Demand ({forecast?.forecast_horizon ?? forecastHorizon}h Interval)</h3>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {forecast?.generated_at ? `Generated ${formatDate(forecast.generated_at)}` : "Hourly demand forecast returned by the selected backend model"}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {forecast ? (
+                      <span className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.08] px-3 py-1.5 text-[10px] font-semibold text-emerald-300">
+                        ● {forecast.model_name}
+                      </span>
+                    ) : null}
+                    <span className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[10px] font-semibold text-slate-400">Unit: kW</span>
+                  </div>
+                </div>
+                <ForecastChart forecast={forecast} />
+                {forecast?.notes ? (
+                  <p className="rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs leading-5 text-amber-200">{forecast.notes}</p>
+                ) : null}
+                {forecast ? (
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <div className="rounded-xl border border-white/[0.06] bg-[#0B120F] p-3">
+                      <p className="text-[10px] text-slate-500">Minimum Demand</p>
+                      <p className="mt-1 text-sm font-bold text-white">{formatNumber(forecastMinimum)} kW</p>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.06] bg-[#0B120F] p-3">
+                      <p className="text-[10px] text-slate-500">Average Demand</p>
+                      <p className="mt-1 text-sm font-bold text-white">{formatNumber(forecastAverage)} kW</p>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.06] bg-[#0B120F] p-3">
+                      <p className="text-[10px] text-slate-500">Peak Demand</p>
+                      <p className="mt-1 text-sm font-bold text-emerald-300">{formatNumber(forecastPeak)} kW · Hour {forecastPeakHour}</p>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {analysisTab === "comparison" ? (
+              <div className="space-y-4">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">Scheduling Strategy Benchmark</h3>
+                    <p className="mt-1 text-[11px] text-slate-500">Comparing Baseline, FCFS, Equal-Share and optimized results returned by the evaluation API.</p>
+                  </div>
+                  {comparisonRows.length ? (
+                    <span className="w-fit rounded-full bg-emerald-500/10 px-3 py-1.5 text-[10px] font-semibold text-emerald-300">
+                      {optimizedComparison && optimizedCost !== null && baselineCost !== null && optimizedCost <= baselineCost
+                        ? "Optimized cost below baseline"
+                        : "Backend evaluation results"}
+                    </span>
+                  ) : null}
+                </div>
+
+                <StrategyPeakChart rows={comparisonPeakRows} />
+
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                  {comparisonRows.map((row) => (
+                    <div
+                      key={row.key}
+                      className={`rounded-xl border p-3 ${
+                        row.key === "Optimized"
+                          ? "border-emerald-500/25 bg-emerald-500/[0.07]"
+                          : "border-white/[0.07] bg-[#0B120F]"
+                      }`}
+                    >
+                      <p className={`text-[11px] font-semibold ${row.key === "Optimized" ? "text-emerald-300" : "text-slate-400"}`}>{row.label}</p>
+                      <p className="mt-2 text-xl font-bold text-white">
+                        {numberValue(row.metrics.Estimated_Cost) === null
+                          ? "—"
+                          : `${savingsCurrency === "USD" ? "$" : `${savingsCurrency} `}${formatNumber(row.metrics.Estimated_Cost)}`}
+                      </p>
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        Peak: {formatNumber(row.metrics.Peak_Load_kW)} kW
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {evaluation ? (
+                  <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                    <MetricCard label="Average Waiting Time" value={evaluation.average_waiting_time_hrs} unit="hrs" />
+                    <MetricCard label="Deadline Success" value={evaluation.deadline_success_rate_pct} unit="%" />
+                    <MetricCard label="Unmet Energy" value={evaluation.unmet_energy_kwh} unit="kWh" />
+                  </div>
+                ) : null}
+
+                {runDetails?.input_snapshot ? (
+                  <div className="rounded-xl border border-white/[0.07] bg-[#0B120F] p-4">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-semibold text-white">Run Configuration Snapshot</h4>
+                      <span className="text-[10px] text-slate-500">Site config #{runDetails.input_snapshot.site_configuration_id ?? "—"}</span>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div><p className="text-[10px] text-slate-500">Site Power Limit</p><p className="mt-1 text-sm font-semibold text-white">{formatNumber(runDetails.input_snapshot.site_power_limit_kw)} kW</p></div>
+                      <div><p className="text-[10px] text-slate-500">Scheduling Interval</p><p className="mt-1 text-sm font-semibold text-white">{formatNumber(runDetails.input_snapshot.slot_hours)} hours</p></div>
+                      <div><p className="text-[10px] text-slate-500">EV Sessions</p><p className="mt-1 text-sm font-semibold text-white">{formatNumber(runDetails.input_snapshot.session_count)} sessions</p></div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {comparisonRows.length ? (
+                  <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
+                    <table className="w-full min-w-[650px] text-left text-xs">
+                      <thead className="bg-[#0B120F] text-[10px] uppercase tracking-wider text-slate-500">
+                        <tr>
+                          <th className="px-3 py-3">Strategy</th>
+                          <th className="px-3 py-3">Peak Load (kW)</th>
+                          <th className="px-3 py-3">Est. Cost</th>
+                          <th className="px-3 py-3">Waiting (hrs)</th>
+                          <th className="px-3 py-3">Deadline Success</th>
+                          <th className="px-3 py-3">Unmet Energy (kWh)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.06]">
+                        {comparisonRows.map((row) => (
+                          <tr key={row.key} className={row.key === "Optimized" ? "bg-emerald-500/[0.045]" : ""}>
+                            <td className="px-3 py-3 font-semibold text-slate-200">{row.label}</td>
+                            <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Peak_Load_kW)}</td>
+                            <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Estimated_Cost)}</td>
+                            <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Average_Waiting_Time_hrs)}</td>
+                            <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Deadline_Success_Rate_pct)}%</td>
+                            <td className="px-3 py-3 text-slate-300">{formatNumber(row.metrics.Unmet_Energy_kWh)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">
+                    Run optimization or select a completed optimization run to compare strategies.
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {analysisTab === "allocation" ? (
+              <div className="space-y-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">Charging Allocation & Aggregate Load</h3>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {allocations?.total_allocations ?? 0} stored allocation slots across the selected run
+                    </p>
+                  </div>
+                  <div className="inline-flex w-fit rounded-xl border border-white/[0.08] bg-[#0B120F] p-1">
+                    {([
+                      ["optimized", "Optimized"],
+                      ["fcfs", "FCFS"],
+                      ["equal_share", "Equal Share"],
+                    ] as const).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setAllocationTab(value)}
+                        className={`rounded-lg px-3 py-2 text-[10px] font-semibold transition ${
+                          allocationTab === value
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "text-slate-500 hover:text-slate-200"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <AggregateLoadChart
+                  allocations={currentAllocations}
+                  sitePowerLimit={runDetails?.input_snapshot?.site_power_limit_kw}
+                  strategyLabel={allocationTab === "equal_share" ? "Equal Share" : allocationTab === "fcfs" ? "FCFS" : "Optimized"}
+                />
+
+                <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
+                  <table className="w-full min-w-[650px] text-left text-xs">
+                    <thead className="bg-[#0B120F] text-[10px] uppercase tracking-wider text-slate-500">
+                      <tr>
+                        <th className="px-3 py-3">Vehicle / Session</th>
+                        <th className="px-3 py-3">Slot</th>
+                        <th className="px-3 py-3">Scheduled Start</th>
+                        <th className="px-3 py-3">Scheduled End</th>
+                        <th className="px-3 py-3">Allocated Power</th>
+                        <th className="px-3 py-3">Allocated Energy</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06]">
+                      {currentAllocations.map((allocation) => (
+                        <tr key={allocation.allocation_id}>
+                          <td className="px-3 py-3 font-mono text-slate-300">Session #{allocation.session_id}</td>
+                          <td className="px-3 py-3 text-slate-400">{allocation.slot_index + 1}</td>
+                          <td className="px-3 py-3 text-slate-300">{formatDate(allocation.slot_start)}</td>
+                          <td className="px-3 py-3 text-slate-300">{formatDate(allocation.slot_end)}</td>
+                          <td className="px-3 py-3 font-semibold text-emerald-300">{formatNumber(allocation.power_kw)} kW</td>
+                          <td className="px-3 py-3 text-slate-300">{formatNumber(allocation.allocated_energy_kwh)} kWh</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {!currentAllocations.length ? (
+                  <p className="rounded-xl border border-dashed border-white/10 p-5 text-center text-sm text-slate-500">
+                    No {allocationTab.replace("_", " ")} allocations are available for the selected run.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <aside className="space-y-5">
+          <section id="pipeline-parameters" className="scroll-mt-8 rounded-2xl border border-white/[0.08] bg-[#111A16] p-5">
+            <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
+              <div>
+                <h2 className="text-sm font-bold text-white">Pipeline Parameters</h2>
+                <p className="mt-1 text-[10px] text-slate-500">Configure the next forecast and optimization run</p>
+              </div>
+              <span className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.07] px-2 py-1 font-mono text-[10px] font-semibold text-emerald-300">PuLP + ML</span>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <label className="block text-[11px] font-semibold text-slate-400">
+                Forecast Model
+                <select
+                  id="forecast-model"
+                  value={forecastModel}
+                  onChange={(event) => setForecastModel(event.target.value)}
+                  className={`${inputClass} mt-1.5 py-2.5`}
+                  disabled={forecastBusy || optimizationBusy}
+                >
+                  <option value="RandomForest">Random Forest (Auto-Fallback Enabled)</option>
+                  <option value="HistoricalHourlyBaseline">Historical Hourly Baseline</option>
+                </select>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-[11px] font-semibold text-slate-400">
+                  Horizon
+                  <select
+                    id="forecast-horizon"
+                    value={forecastHorizon}
+                    onChange={(event) => setForecastHorizon(event.target.value)}
+                    className={`${inputClass} mt-1.5 py-2.5`}
+                    disabled={forecastBusy || optimizationBusy}
+                  >
+                    <option value="24">24 hours</option>
+                    <option value="48">48 hours</option>
+                    <option value="72">72 hours</option>
+                    <option value="168">7 days</option>
+                  </select>
+                </label>
+                <label className="block text-[11px] font-semibold text-slate-400">
+                  Schedule Run Name
+                  <input
+                    id="run-name"
+                    value={runName}
+                    onChange={(event) => setRunName(event.target.value)}
+                    maxLength={150}
+                    className={`${inputClass} mt-1.5 py-2.5`}
+                    placeholder="Optimization Run"
+                    disabled={optimizationBusy || forecastBusy}
+                  />
+                </label>
+              </div>
+
+              <div className="rounded-xl border border-emerald-500/10 bg-[#0B120F] p-3">
+                <p className="text-[10px] leading-5 text-slate-400">
+                  <span className="font-semibold text-emerald-300">Smart Fallback:</span>{" "}
+                  Random Forest automatically falls back to the historical hourly baseline when the dataset does not contain enough training intervals.
+                </p>
+              </div>
+              <p className="text-[10px] leading-5 text-slate-500">
+                Parameters are applied to the next run. Optimization uses the selected project&apos;s active site configuration, EV sessions and available tariff records.
+              </p>
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-white/[0.08] bg-[#111A16] p-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-white">Schedule Run History</h2>
+                <p className="mt-1 text-[10px] text-slate-500">Saved runs for the selected project</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRunsLoading(true);
+                  setPrerequisitesLoading(true);
+                  setPrerequisitesError("");
+                  setRunRefreshKey((value) => value + 1);
+                  setPrerequisiteRefreshKey((value) => value + 1);
+                }}
+                disabled={runsLoading || prerequisitesLoading}
+                aria-label="Refresh schedule history and prerequisites"
+                title="Refresh"
+                className="rounded-lg border border-white/[0.08] p-2 text-slate-400 transition hover:border-emerald-500/30 hover:text-emerald-300 disabled:opacity-50"
+              >
+                ↻
+              </button>
+            </div>
+
+            {runsLoading ? (
+              <p className="mt-4 text-xs text-slate-500">Loading saved runs...</p>
+            ) : runs.length ? (
+              <div className="mt-4 space-y-2">
+                {runs.slice(0, 5).map((run) => {
+                  const active = String(run.schedule_run_id) === selectedRunId;
+                  return (
+                    <div
+                      key={run.schedule_run_id}
+                      className={`rounded-xl border p-3 transition ${
+                        active
+                          ? "border-emerald-500/30 bg-emerald-500/[0.07]"
+                          : "border-white/[0.06] bg-[#0B120F]"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-[11px] font-bold text-slate-200">
+                          <span className="mr-1.5 font-mono text-emerald-300">#{run.schedule_run_id}</span>
+                          {run.run_name || "Schedule Run"}
+                        </p>
+                        <span className={`shrink-0 rounded-md border px-2 py-1 text-[9px] font-bold uppercase ${statusClass(run.status)}`}>
+                          {run.status}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between gap-3">
+                        <span className="text-[10px] text-slate-500">{formatDate(run.created_at || run.started_at)}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForecast(null);
+                            setAllocations(null);
+                            setEvaluation(null);
+                            setComparison(null);
+                            setRunStatus(null);
+                            setResultsLoading(true);
+                            setSelectedRunId(String(run.schedule_run_id));
+                          }}
+                          className="text-[10px] font-semibold text-emerald-300 transition hover:text-emerald-200"
+                        >
+                          {active ? "Active View →" : "View →"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-4 rounded-xl border border-dashed border-white/10 p-5 text-center text-xs text-slate-500">
+                No saved runs for this project yet. Start with Generate Forecast or Run Full Pipeline.
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-white/[0.07] bg-[#0B120F] p-4">
+            <h3 className="text-xs font-semibold text-slate-300">Workspace shortcuts</h3>
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-[11px] font-semibold">
+              <Link href="/ev-sessions" className="text-emerald-300 hover:text-emerald-200">EV Sessions →</Link>
+              <Link href="/site-configuration" className="text-emerald-300 hover:text-emerald-200">Site & Tariffs →</Link>
+              <Link href="/projects" className="text-emerald-300 hover:text-emerald-200">Projects →</Link>
+            </div>
+          </section>
+        </aside>
+      </section>
+
+      {selectedRun && runDetails?.input_snapshot ? (
+        <section className="rounded-2xl border border-white/[0.07] bg-[#111A16] p-5">
+          <h2 className="text-xs font-semibold text-white">Run Configuration Snapshot</h2>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <MetricCard label="Peak Rate" value={runDetails.input_snapshot.peak_rate} unit="per kWh" />
+            <MetricCard label="Off-Peak Rate" value={runDetails.input_snapshot.off_peak_rate} unit="per kWh" />
+            <MetricCard label="Site Power Limit" value={runDetails.input_snapshot.site_power_limit_kw} unit="kW" />
+            <MetricCard label="Total Optimized Power" value={runDetails.total_optimized_power_kw} unit="kW" />
+          </div>
+        </section>
+      ) : null}
+
+      {(!siteReady || !sessionsReady) && !prerequisitesLoading && !prerequisitesError && selectedProjectId ? (
+        <section className="rounded-2xl border border-amber-400/15 bg-amber-400/[0.04] p-4">
+          <h2 className="text-xs font-semibold text-amber-200">Complete the required project setup</h2>
+          <p className="mt-2 text-[11px] leading-5 text-slate-400">
+            An active Site Configuration and at least one saved EV Session are required before optimization can run. Active electricity tariffs are recommended for tariff-aware cost evaluation.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-3 text-xs font-semibold">
+            <Link href="/ev-sessions" className="text-emerald-300 hover:text-emerald-200">Manage EV Sessions →</Link>
+            <Link href="/site-configuration" className="text-emerald-300 hover:text-emerald-200">Configure Site & Tariffs →</Link>
+            <Link href="/projects" className="text-emerald-300 hover:text-emerald-200">Manage Projects →</Link>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

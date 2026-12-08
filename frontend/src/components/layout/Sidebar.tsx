@@ -1,18 +1,21 @@
 
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 type SidebarProps = {
   mobileOpen: boolean;
   onNavigate: () => void;
+  username: string;
+  onLogout: () => void;
+  isLoggingOut: boolean;
 };
 
 const navigation = [
   { label: "Dashboard", href: "/dashboard", icon: "dashboard" },
   { label: "Projects", href: "/projects", icon: "projects" },
-  { label: "Profile & Security", href: "/profile", icon: "profile" },
   { label: "EV Sessions", href: "/ev-sessions", icon: "car" },
   { label: "Site Configuration", href: "/site-configuration", icon: "settings" },
   { label: "Forecast & Optimization", href: "/optimization", icon: "optimization" },
@@ -95,8 +98,13 @@ function NavIcon({ name }: { name: string }) {
 export default function Sidebar({
   mobileOpen,
   onNavigate,
+  username,
+  onLogout,
+  isLoggingOut,
 }: SidebarProps) {
   const pathname = usePathname();
+  // Keep the account menu expanded on the Profile & Security page, matching the reference UI.
+  const [accountMenuOpen, setAccountMenuOpen] = useState(pathname === "/profile");
 
   return (
     <aside
@@ -142,13 +150,16 @@ export default function Sidebar({
 
         <nav className="space-y-1">
           {navigation.map((item) => {
-            const active = pathname === item.href;
+            const active = pathname === item.href || (pathname === "/profile" && item.href === "/projects");
 
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                onClick={onNavigate}
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  onNavigate();
+                }}
                 aria-current={active ? "page" : undefined}
                 className={`group flex min-h-[46px] items-center gap-3 rounded-xl px-3 text-[13px] font-medium transition-all duration-200 ${
                   active
@@ -193,9 +204,63 @@ export default function Sidebar({
           </p>
         </div>
 
-        <p className="mt-4 text-center text-[10px] text-slate-600">
-          GridPilot AI · EV Management
-        </p>
+        <div className="relative mt-3">
+          {accountMenuOpen && (
+            <div className="absolute bottom-[calc(100%+9px)] left-0 z-[70] w-full rounded-xl border border-white/10 bg-[#151C19] p-1.5 shadow-[0_18px_45px_rgba(0,0,0,0.45)]">
+              <Link
+                href="/profile"
+                onClick={() => {
+                  setAccountMenuOpen(true);
+                  onNavigate();
+                }}
+                className={`flex min-h-10 items-center gap-3 rounded-lg px-3 text-xs font-medium transition ${
+                  pathname === "/profile"
+                    ? "bg-white/[0.08] text-white"
+                    : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
+                }`}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="8" r="4" />
+                  <path d="M5 21a7 7 0 0 1 14 0" />
+                </svg>
+                Profile &amp; Security
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  onLogout();
+                }}
+                disabled={isLoggingOut}
+                className="flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-left text-xs font-medium text-slate-300 transition hover:bg-red-500/[0.08] hover:text-red-300 disabled:opacity-50"
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M10 17l5-5-5-5M15 12H3" />
+                  <path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6" />
+                </svg>
+                {isLoggingOut ? "Signing out..." : "Logout"}
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            aria-expanded={accountMenuOpen}
+            aria-label="Open account menu"
+            onClick={() => setAccountMenuOpen((open) => !open)}
+            className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition hover:bg-white/[0.06]"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-xs font-bold text-[#06130D]">
+              {username.slice(0, 2).toUpperCase() || "GP"}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-semibold text-slate-100">{username}</span>
+            </span>
+            <svg className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${accountMenuOpen ? "rotate-180" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m7 10 5 5 5-5" />
+            </svg>
+          </button>
+        </div>
       </div>
     </aside>
   );
