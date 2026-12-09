@@ -407,7 +407,7 @@ def save_evaluation_metrics(
 ):
 
     optimized = metrics.get("Optimized", {})
-    baseline = metrics.get("FCFS", metrics.get("Baseline", {}))
+    baseline = metrics.get("FCFS", {})
 
     baseline_peak = baseline.get("Peak_Load_kW", 0.0)
 
@@ -563,7 +563,6 @@ def execute_scheduling_pipeline(
         evaluation_df = optimized_df.copy()
 
         evaluation = evaluator.calculate_all_metrics(
-            df_baseline=fcfs_df,
             df_optimized=evaluation_df,
             df_fcfs=fcfs_df,
             df_equal_share=equal_share_df,

@@ -89,7 +89,7 @@ def create_schedule_run(
         db=db,
         project_id=project_id,
         schedule_run=run,
-        include_forecast=True,
+        include_forecast=False,
     )
 
     return {

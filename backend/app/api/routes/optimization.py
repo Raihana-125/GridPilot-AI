@@ -69,39 +69,39 @@ def check_run(project_id, run_id, current_user, db):
     return run
 
 
-# POST: RUN OPTIMIZATION
+# # POST: RUN OPTIMIZATION
 
-@router.post("/optimize", status_code=201)
-def optimize_schedule(
-    project_id: int,
-    payload: OptimizationRequest = OptimizationRequest(),
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
-):
+# @router.post("/optimize", status_code=201)
+# def optimize_schedule(
+#     project_id: int,
+#     payload: OptimizationRequest = OptimizationRequest(),
+#     db: Session = Depends(get_db),
+#     current_user=Depends(get_current_user),
+# ):
 
-    check_project(project_id, current_user, db)
+#     check_project(project_id, current_user, db)
 
-    run = ScheduleRun(
-        project_id=project_id,
-        run_name=payload.run_name,
-        status="pending",
-    )
+#     run = ScheduleRun(
+#         project_id=project_id,
+#         run_name=payload.run_name,
+#         status="pending",
+#     )
 
-    db.add(run)
-    db.commit()
-    db.refresh(run)
+#     db.add(run)
+#     db.commit()
+#     db.refresh(run)
 
-    run = execute_scheduling_pipeline(
-        db=db,
-        project_id=project_id,
-        schedule_run=run,
-        include_forecast=False,
-    )
+#     run = execute_scheduling_pipeline(
+#         db=db,
+#         project_id=project_id,
+#         schedule_run=run,
+#         include_forecast=False,
+#     )
 
-    return {
-        "message": "Optimization execution finished",
-        "schedule_run": run,
-    }
+#     return {
+#         "message": "Optimization execution finished",
+#         "schedule_run": run,
+#     }
 
 
 # GET: OPTIMIZED, FCFS AND EQUAL-SHARE ALLOCATIONS

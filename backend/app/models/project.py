@@ -40,7 +40,7 @@ class Project(Base):
 
     owner = relationship("User", back_populates="projects")
 
-    sessions = relationship("EVSession",
+    sessions = relationship("UserEVSession",
     back_populates="project",
     cascade="all, delete-orphan"
     )

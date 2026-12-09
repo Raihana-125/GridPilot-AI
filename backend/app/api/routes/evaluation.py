@@ -91,7 +91,8 @@ def get_evaluation(
     }
 
 
-# GET: BASELINE VS OPTIMIZED COMPARISON
+
+# GET: OPTIMIZED VS FCFS VS EQUAL-SHARE COMPARISON
 
 @router.get("/{run_id}/comparison")
 def get_schedule_comparison(
@@ -111,12 +112,13 @@ def get_schedule_comparison(
             detail=f"Schedule run is {run.status}. Comparison is not ready.",
         )
 
+    # Retrieve evaluation data saved by the scheduling pipeline
     evaluation_summary = (
         run.result_summary or {}
     ).get("evaluation", {})
 
     comparison = evaluation_summary.get(
-        "raw_model_metrics"
+        "raw_model_metrics", {}
     )
 
     if not comparison:
@@ -125,15 +127,24 @@ def get_schedule_comparison(
             detail="Comparison data not found",
         )
 
+    # Retrieve optimization summary
     optimization_summary = (
         run.result_summary or {}
     ).get("optimization", {})
+    
+    # Extract metric sources for each strategy
+    evaluation_sources = {
+        strategy: metrics.get("Metric_Sources", {})
+        for strategy, metrics in comparison.items()
+        if isinstance(metrics, dict)
+    }
 
     return {
         "schedule_run_id": run_id,
+
         "comparison": comparison,
+
         "optimization_summary": optimization_summary,
-        "evaluation_sources": evaluation_summary.get(
-            "metric_sources", {}
-        ),
+
+        "evaluation_sources": evaluation_sources,
     }
