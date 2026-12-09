@@ -92,3 +92,39 @@ The frontend proxy routes are matched to the inspected FastAPI authentication en
 A successful production build does not by itself prove live API or PostgreSQL connectivity.
 End-to-end registration, login, and database-write tests require a reachable backend URL
 and a working existing PostgreSQL connection.
+
+
+## Forecasting and Optimization Integration
+
+The Forecasting & Optimization workspace is available at `/optimization`. It uses the authenticated
+same-origin API proxy under `/api/projects/{project_id}/algorithm/...`; the browser does not receive
+the backend JWT.
+
+The proxy forwards only the algorithm operations implemented by the Backend branch:
+
+| Frontend operation | Backend endpoint |
+| --- | --- |
+| Generate forecast | `POST /api/projects/{project_id}/forecast` |
+| Retrieve saved forecast | `GET /api/projects/{project_id}/forecast/{run_id}` |
+| Run optimization | `POST /api/projects/{project_id}/optimize` |
+| Run complete pipeline | `POST /api/projects/{project_id}/schedule-runs` |
+| List run history | `GET /api/projects/{project_id}/schedule-runs` |
+| Read run status | `GET /api/projects/{project_id}/schedule-runs/{run_id}/status` |
+| Read allocations | `GET /api/projects/{project_id}/schedule-runs/{run_id}/allocations` |
+| Read evaluation | `GET /api/projects/{project_id}/schedule-runs/{run_id}/evaluation` |
+| Compare strategies | `GET /api/projects/{project_id}/schedule-runs/{run_id}/comparison` |
+| Export optimized schedule | `GET /api/projects/{project_id}/schedule-runs/{run_id}/export/csv` |
+
+Optimization requires a project with an active Site Configuration and saved EV Sessions. Active
+Electricity Tariffs are used when available; the backend pipeline supplies its configured default
+rates when no active tariff exists. Forecasting uses the Backend's configured historical dataset.
+The Random Forest model falls back to its historical hourly baseline when there are not enough
+training intervals.
+
+For live API use, set `BACKEND_API_URL` in `frontend/.env.local`, start the FastAPI backend and sign
+in through the real authentication flow. Preview-mode authentication bypass is disabled so protected
+algorithm and project operations require a valid authenticated session.
+
+A successful frontend lint/build check validates source compilation only. Live database and model
+execution must still be tested against the running Backend with a project that has site configuration
+and EV session records.
