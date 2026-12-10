@@ -46,17 +46,42 @@ export async function getAuthToken(): Promise<string | null> {
   return store.get(AUTH_COOKIE_NAME)?.value ?? null;
 }
 
+
 export function isSameOrigin(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
 
   if (!origin) return false;
 
   try {
-    return new URL(origin).origin === request.nextUrl.origin;
+    const originUrl = new URL(origin);
+
+    const forwardedHost = request.headers
+      .get("x-forwarded-host")
+      ?.split(",")[0]
+      .trim();
+
+    const host =
+      forwardedHost || request.headers.get("host");
+
+    const forwardedProto = request.headers
+      .get("x-forwarded-proto")
+      ?.split(",")[0]
+      .trim();
+
+    const protocol =
+      forwardedProto || request.nextUrl.protocol.replace(":", "");
+
+    if (!host) return false;
+
+    return (
+      originUrl.host.toLowerCase() === host.toLowerCase() &&
+      originUrl.protocol === `${protocol}:`
+    );
   } catch {
     return false;
   }
 }
+
 
 export function authCookieOptions() {
   return {
