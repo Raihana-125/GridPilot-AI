@@ -25,5 +25,4 @@ Thumbs.db
 
 # CSV files
 data/raw/
-data/processed/
 data/outputs/
