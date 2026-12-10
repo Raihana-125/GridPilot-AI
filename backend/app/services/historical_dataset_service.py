@@ -7,12 +7,7 @@ import pandas as pd
 # GridPilotAI project root
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-HISTORICAL_CSV_PATH = (
-    PROJECT_ROOT
-    / "data"
-    / "processed"
-    / "formatted_ev_sessions.csv"
-)
+HISTORICAL_CSV_PATH = (PROJECT_ROOT/ "data" / "processed" / "formatted_ev_sessions.csv")
 
 
 def load_historical_dataset():

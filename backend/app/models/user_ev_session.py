@@ -73,5 +73,11 @@ class UserEVSession(Base):
     # Relationships
     allocations = relationship(
         "ScheduledAllocation",
-        back_populates="user_ev_session"
+        back_populates="user_ev_session",
+        cascade="all, delete-orphan"
+    )
+
+    project = relationship(
+    "Project",
+    back_populates="sessions"
     )

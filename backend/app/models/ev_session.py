@@ -12,8 +12,6 @@ class EVSession(Base):
     # Primary Key
     session_id = Column(Integer, primary_key=True, index=True)
 
-    project_id = Column(Integer, ForeignKey("projects.project_id"), nullable=False, index=True)
-
     garage_id = Column(String(50), nullable=False)
     user_id = Column(String(50), nullable=False)
     user_type = Column(String(30), nullable=False)
@@ -37,9 +35,3 @@ class EVSession(Base):
     plugin_category = Column(String(50), nullable=False)
     duration_category = Column(String(50), nullable=False)
 
-    # Relationships
-    
-    project = relationship(
-        "Project",
-        back_populates="sessions"
-    )

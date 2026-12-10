@@ -235,56 +235,24 @@ class EvaluationMetrics:
         },
     }
 
+  
   def calculate_all_metrics(
       self,
-      df_baseline: pd.DataFrame,
       df_optimized: pd.DataFrame,
       df_fcfs: pd.DataFrame | None = None,
       df_equal_share: pd.DataFrame | None = None,
       peak_rate: float = 0.28,
       off_peak_rate: float = 0.12,
   ) -> dict:
-    print("--- Running Advanced Evaluation Metrics ---")
 
-    base_summary = self.evaluate_schedule(
-        df_baseline,
-        ["Baseline_Power_kW", "El_kWh", "Power_kW"],
-        peak_rate=peak_rate,
-        off_peak_rate=off_peak_rate,
-    )
-    opt_summary = self.evaluate_schedule(
-        df_optimized,
-        ["Allocated_Power_kW", "Optimized_Power_kW", "Power_kW", "El_kWh"],
-        peak_rate=peak_rate,
-        off_peak_rate=off_peak_rate,
-    )
+      print("--- Running Schedule Evaluation Metrics ---")
 
-    comparison: dict[str, Any] = {
-        "Baseline": base_summary,
-        "Optimized": opt_summary,
-        "Baseline_Peak_Load_kW": base_summary["Peak_Load_kW"],
-        "Optimized_Peak_Load_kW": opt_summary["Peak_Load_kW"],
-        "Baseline_Estimated_Cost": base_summary["Estimated_Cost"],
-        "Optimized_Estimated_Cost": opt_summary["Estimated_Cost"],
-        "Average_Waiting_Time_hrs": opt_summary["Average_Waiting_Time_hrs"],
-        "Deadline_Success_Rate_pct": opt_summary["Deadline_Success_Rate_pct"],
-        "Unmet_Energy_kWh": opt_summary["Unmet_Energy_kWh"],
-    }
-
-    if df_fcfs is not None:
-      comparison["FCFS"] = self.evaluate_schedule(
-          df_fcfs,
-          ["FCFS_Power_kW", "Allocated_Power_kW", "Power_kW", "El_kWh"],
-          peak_rate=peak_rate,
-          off_peak_rate=off_peak_rate,
-      )
-
-    if df_equal_share is not None:
-      comparison["Equal_Share"] = self.evaluate_schedule(
-          df_equal_share,
+      # 1. Evaluate Optimized Schedule
+      opt_summary = self.evaluate_schedule(
+          df_optimized,
           [
-              "Equal_Share_Power_kW",
               "Allocated_Power_kW",
+              "Optimized_Power_kW",
               "Power_kW",
               "El_kWh",
           ],
@@ -292,20 +260,53 @@ class EvaluationMetrics:
           off_peak_rate=off_peak_rate,
       )
 
-    print(
-        f" Peak Load (Baseline vs Opt): "
-        f"{base_summary['Peak_Load_kW']} kW vs {opt_summary['Peak_Load_kW']} kW"
-    )
-    print(
-        f" Estimated Cost (Baseline vs Opt): "
-        f"{base_summary['Estimated_Cost']} vs {opt_summary['Estimated_Cost']}"
-    )
-    print(
-        f" Average Waiting Time: {opt_summary['Average_Waiting_Time_hrs']} hrs"
-    )
-    print(
-        f" Deadline Success Rate: {opt_summary['Deadline_Success_Rate_pct']}%"
-    )
-    print(f" Unmet Energy: {opt_summary['Unmet_Energy_kWh']} kWh")
+      comparison = {
+          "Optimized": opt_summary,
+      }
 
-    return comparison
+      # 2. Evaluate FCFS Baseline
+      if df_fcfs is not None:
+          comparison["FCFS"] = self.evaluate_schedule(
+              df_fcfs,
+              [
+                  "FCFS_Power_kW",
+                  "Allocated_Power_kW",
+                  "Power_kW",
+                  "El_kWh",
+              ],
+              peak_rate=peak_rate,
+              off_peak_rate=off_peak_rate,
+          )
+
+      # 3. Evaluate Equal-share Baseline
+      if df_equal_share is not None:
+          comparison["Equal_Share"] = self.evaluate_schedule(
+              df_equal_share,
+              [
+                  "Equal_Share_Power_kW",
+                  "Allocated_Power_kW",
+                  "Power_kW",
+                  "El_kWh",
+              ],
+              peak_rate=peak_rate,
+              off_peak_rate=off_peak_rate,
+          )
+
+      print(
+          f"Optimized Peak Load: "
+          f"{opt_summary['Peak_Load_kW']} kW"
+      )
+
+      if "FCFS" in comparison:
+          print(
+              f"FCFS Peak Load: "
+              f"{comparison['FCFS']['Peak_Load_kW']} kW"
+          )
+
+      if "Equal_Share" in comparison:
+          print(
+              f"Equal-share Peak Load: "
+              f"{comparison['Equal_Share']['Peak_Load_kW']} kW"
+          )
+
+      return comparison
