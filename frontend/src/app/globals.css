@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+:root {
+  --background: #F7F0DC;
+  --foreground: #123D2B;
+  --buttercream: #F7F0DC;
+  --forest-green: #123D2B;
+  --terracotta: #C66A4A;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Terracotta is reserved for restrained accent details. */
+::selection {
+  background: #C66A4A;
+  color: #123D2B;
+}
+
+:focus-visible {
+  outline-color: #C66A4A;
+}
+
+input,
+select,
+textarea,
+button {
+  accent-color: #C66A4A;
+}
+
+* {
+  scrollbar-color: #C66A4A #EDE4CE;
+}
