@@ -827,6 +827,13 @@ export default function OptimizationPage() {
     }
   }
 
+  async function runSelectedPipeline() {
+    if (pipelineType === "optimization") {
+      await runOptimization();
+    } else {
+      await generateForecast();
+    }
+  }
   async function exportSchedule() {
     if (!selectedProjectId || !selectedRunId) return;
 
