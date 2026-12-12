@@ -183,7 +183,7 @@ def _solve_time_slot_pulp(
     slot_rates: List[float],
     site_limit_kw: float,
     slot_hours: float,
-    unmet_penalty_per_kwh: float = 5.0,
+    unmet_penalty_per_kwh: float = 150.0,
     peak_penalty_per_kw: float = 0.05,
 ) -> Optional[Tuple[np.ndarray, np.ndarray]]:
     """
@@ -273,7 +273,7 @@ def _solve_time_slot_scipy_or_heuristic(
     slot_rates: List[float],
     site_limit_kw: float,
     slot_hours: float,
-    unmet_penalty_per_kwh: float = 5.0,
+    unmet_penalty_per_kwh: float = 150.0,
     peak_penalty_per_kw: float = 0.05,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
